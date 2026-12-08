@@ -1,0 +1,16 @@
+@layer components {
+  .guided-tour { position: fixed; inset: 0; z-index: 1100; }
+  .guided-tour-blocker { position: absolute; inset: 0; }
+  .guided-tour-spotlight { position: fixed; border-radius: var(--radius); box-shadow: 0 0 0 2px var(--color-accent), 0 0 0 100vmax #0b101c8c; pointer-events: none; transition: left .22s ease, top .22s ease, width .22s ease, height .22s ease; }
+  .guided-tour-spotlight.is-empty { inset: 50% auto auto 50%; width: 0; height: 0; box-shadow: 0 0 0 100vmax #0b101c8c; }
+  .guided-tour-card { position: fixed; width: 320px; max-width: calc(100vw - 24px); padding: 14px 16px 12px; border: 1px solid var(--color-border); border-radius: calc(var(--radius) + 2px); background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-sheet); transition: left .22s ease, top .22s ease; }
+  .guided-tour-heading { display: flex; align-items: center; justify-content: space-between; margin: -4px -6px 4px 0; }
+  .guided-tour-progress { font-size: 11px; font-weight: 600; color: var(--color-accent); font-variant-numeric: tabular-nums; }
+  .guided-tour-card h3 { margin: 0 0 6px; font-size: 14px; line-height: 1.4; }
+  .guided-tour-card p { margin: 0; font-size: 12px; line-height: 1.65; color: var(--color-secondary); }
+  .guided-tour-dots { display: flex; gap: 5px; margin: 12px 0 10px; }
+  .guided-tour-dots span { width: 6px; height: 6px; border-radius: 50%; background: var(--color-border); }
+  .guided-tour-dots span.active { width: 16px; border-radius: 3px; background: var(--color-accent); }
+  .guided-tour-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .guided-tour-actions > div { display: flex; gap: 6px; }
+}

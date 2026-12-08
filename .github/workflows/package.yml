@@ -1,0 +1,159 @@
+name: Package macOS
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Version check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Validate package version and release tag
+        id: version
+        env:
+          VERSION_BASE_REF: ${{ (github.ref_type == 'branch' && github.event.before) || '' }}
+          VERSION_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          args=()
+          if [[ -n "$VERSION_BASE_REF" && ! "$VERSION_BASE_REF" =~ ^0+$ ]]; then
+            args+=(--base "$VERSION_BASE_REF")
+          fi
+          if [[ -n "$VERSION_TAG" ]]; then
+            args+=(--tag "$VERSION_TAG")
+          fi
+          npm run check:version -- "${args[@]}"
+
+  package:
+    name: macOS ${{ matrix.arch }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            bundle: mac-arm64
+          - arch: x64
+            runner: macos-15-intel
+            bundle: mac
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      PACKAGE_ARCH: ${{ matrix.arch }}
+      APP_DIRECTORY: release/${{ matrix.bundle }}/Agent Git.app
+      ARTIFACT_NAME: Agent-Git-${{ needs.version.outputs.version }}-macOS-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Configure fixture commit identity
+        run: |
+          git config --global user.name 'Agent Git CI'
+          git config --global user.email 'ci@users.noreply.github.com'
+          git config --global commit.gpgsign false
+      - run: npm ci
+      - name: Typecheck and build
+        run: npm run build
+      - name: Package the native macOS application
+        run: npm run package:ci -- --"$PACKAGE_ARCH"
+      - name: Verify packaged version, architecture, and files
+        run: npm run check:package -- "$APP_DIRECTORY" "$PACKAGE_ARCH"
+      - name: Smoke test the packaged application and MCP bridge
+        env:
+          AGENT_GIT_EXECUTABLE: ${{ github.workspace }}/${{ env.APP_DIRECTORY }}/Contents/MacOS/Agent Git
+        run: npm run smoke:mcp-approval
+      - name: Build the unsigned disk image from the verified application
+        run: npm run package:dmg -- --"$PACKAGE_ARCH" --prepackaged "$APP_DIRECTORY"
+      - name: Verify and rename the disk image
+        run: |
+          mkdir -p artifacts/packages
+          dmg="$(find release -maxdepth 1 -name '*.dmg' -print -quit)"
+          test -n "$dmg" || { echo 'No disk image was produced.' >&2; exit 1; }
+          mv "$dmg" "artifacts/packages/$ARTIFACT_NAME.dmg"
+          cd artifacts/packages
+          shasum -a 256 "$ARTIFACT_NAME.dmg" > "$ARTIFACT_NAME.dmg.sha256"
+      - name: Archive the application and record its checksum
+        run: |
+          mkdir -p artifacts/packages
+          ditto -c -k --sequesterRsrc --keepParent "$APP_DIRECTORY" "artifacts/packages/$ARTIFACT_NAME.zip"
+          cd artifacts/packages
+          shasum -a 256 "$ARTIFACT_NAME.zip" > "$ARTIFACT_NAME.zip.sha256"
+      - name: Upload versioned application
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: |
+            artifacts/packages/*.dmg
+            artifacts/packages/*.zip
+            artifacts/packages/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Upload test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: diagnostics-macOS-${{ matrix.arch }}
+          path: artifacts/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  release:
+    name: Publish release
+    needs: [version, package]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download packaged disk images
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: Agent-Git-*
+          path: artifacts
+          merge-multiple: true
+      - name: Verify the disk image checksums
+        run: |
+          cd artifacts
+          test -n "$(ls *.dmg 2>/dev/null)" || { echo 'No disk image was downloaded.' >&2; exit 1; }
+          shasum -a 256 -c *.dmg.sha256
+      - name: Publish the GitHub release with the disk images
+        uses: softprops/action-gh-release@c95fe1489396fe8a9eb87c0abf8aa5b2ef267fda # v2.2.1
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Agent Git ${{ needs.version.outputs.version }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            artifacts/*.dmg
+            artifacts/*.dmg.sha256

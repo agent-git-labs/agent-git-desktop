@@ -1,0 +1,62 @@
+.composer-channels { display: inline-flex; align-items: center; gap: 4px; }
+.composer-channel { display: inline-flex; position: relative; }
+.composer-channel-trigger {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; cursor: pointer;
+}
+.composer-channel-trigger:hover { background: var(--color-surface-hover, rgba(127, 127, 127, 0.12)); }
+.composer-channel-trigger:disabled { cursor: wait; }
+.composer-channel-trigger:focus-visible { outline: 2px solid var(--color-accent, #5865f2); outline-offset: 1px; }
+.composer-channel-trigger svg, .channel-option-icon svg { width: 16px; height: 16px; }
+
+/* Connected: the brand color. */
+.channel-discord svg { fill: #5865f2; }
+.channel-slack svg { fill: #e01e5a; }
+.channel-teams svg, .channel-teams-webhook svg { fill: #5059c9; }
+
+/* Disconnected: a white (theme foreground) outline instead of a filled colored glyph. */
+.composer-channel-trigger[data-state='disconnected'] svg,
+.channel-option-icon[data-state='disconnected'] svg {
+  fill: none; stroke: var(--color-text, #fff); stroke-width: 1.4; opacity: 0.85;
+}
+
+/* New messages: the colored icon pulses. */
+.composer-channel-trigger[data-state='unread'] svg,
+.composer-channel-trigger[data-state='uploading'] svg { animation: channel-pulse 1.4s ease-in-out infinite; }
+@keyframes channel-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.92); } }
+.composer-channel-dot { display: none; position: absolute; top: 2px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: #5865f2; }
+.composer-channel-dot[data-kind='pending'],
+.composer-channel-dot[data-kind='retrying'] { display: block; background: #f5c518; animation: channel-pulse 1.4s ease-in-out infinite; }
+.composer-channel-trigger svg.channel-loading { fill: none; stroke: var(--color-secondary); stroke-width: 2; opacity: 1; }
+
+/* Blocked (yellow, blinking) and error (red) badges over the colored icon. */
+.composer-channel-badge {
+  position: absolute; top: -3px; right: -3px; min-width: 12px; height: 12px; border-radius: 6px;
+  font: 700 9px/12px var(--font-sans, system-ui); color: #111; text-align: center;
+}
+.composer-channel-badge[data-kind='blocked'] { background: #f5c518; animation: channel-blink 1s steps(2, start) infinite; }
+.composer-channel-badge[data-kind='error'] { background: #ef4444; color: #fff; }
+@keyframes channel-blink { to { visibility: hidden; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-channel-trigger[data-state='unread'] svg,
+  .composer-channel-trigger[data-state='uploading'] svg,
+  .composer-channel-dot[data-kind='pending'],
+  .composer-channel-dot[data-kind='retrying'] { animation: none; }
+  .composer-channel-trigger[data-state='unread'] .composer-channel-dot,
+  .composer-channel-trigger[data-state='uploading'] .composer-channel-dot { display: block; }
+  .composer-channel-badge[data-kind='blocked'] { animation: none; }
+}
+
+.channel-popover .approval-mode-manage { display: block; width: 100%; text-align: left; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
+.channel-popover .approval-mode-manage:disabled { opacity: 0.5; cursor: default; }
+.channel-option-icon { display: inline-flex; width: 18px; justify-content: center; margin-right: 8px; }
+.channel-help { padding: 4px 10px 8px; margin: 0; font-size: 11px; line-height: 1.6; color: var(--color-secondary); }
+.channel-popover .approval-error { padding: 6px 10px; white-space: normal; overflow-wrap: anywhere; }
+
+.channel-consent-backdrop { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: rgba(0, 0, 0, 0.45); }
+.channel-consent { width: min(440px, calc(100vw - 32px)); padding: 18px 20px; border-radius: 10px; background: var(--color-surface, #1f1f1f); color: var(--color-text, #eee); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35); }
+.channel-consent h3 { margin: 0 0 8px; font-size: 14px; }
+.channel-consent p { margin: 0 0 14px; font-size: 12px; line-height: 1.55; color: var(--color-secondary, #bbb); }
+.channel-consent-actions { display: flex; justify-content: flex-end; gap: 8px; }

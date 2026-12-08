@@ -1,0 +1,8 @@
+.draft-settings { padding: 0 24px 20px; }
+.draft-settings h3 { font-size: 13px; margin: 0 0 8px; }
+.draft-settings > p { line-height: 1.7; margin: 0 0 18px; }
+.draft-settings-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.draft-settings .form-textarea { margin-bottom: 0; }
+.draft-settings [role="status"], .draft-settings [role="alert"] { min-height: 16px; margin: 4px 0 14px; }
+.draft-settings [role="alert"] { color: var(--color-danger); }
+.draft-settings [role="alert"] button { margin-left: 8px; }

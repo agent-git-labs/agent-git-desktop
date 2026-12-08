@@ -1,0 +1,34 @@
+@layer components {
+  .message-content.markdown-message { white-space: normal; min-width: 0; }
+  .markdown-message > :first-child { margin-top: 0; }
+  .markdown-message > :last-child { margin-bottom: 0; }
+  .markdown-message p { margin: 0 0 .85em; }
+  .markdown-message h1, .markdown-message h2, .markdown-message h3,
+  .markdown-message h4, .markdown-message h5, .markdown-message h6 { margin: 1.15em 0 .5em; font-weight: 650; line-height: 1.5; color: var(--color-text); }
+  .markdown-message h1 { font-size: 1.4em; }
+  .markdown-message h2 { font-size: 1.25em; }
+  .markdown-message h3 { font-size: 1.12em; }
+  .markdown-message h4, .markdown-message h5, .markdown-message h6 { font-size: 1em; }
+  .markdown-message ul, .markdown-message ol { margin: .6em 0 .9em; padding-left: 1.7em; }
+  .markdown-message li { padding-left: .1em; margin: .3em 0; }
+  .markdown-message li > p { margin: .4em 0; }
+  .markdown-message li > ul, .markdown-message li > ol { margin: .3em 0; }
+  .markdown-message li:has(> input[type="checkbox"]) { list-style-type: none; }
+  .markdown-message input[type="checkbox"] { margin: 0 .4em 0 -1.4em; vertical-align: middle; accent-color: var(--color-accent); }
+  .markdown-message strong { font-weight: 650; color: var(--color-text); }
+  .markdown-message a { color: var(--color-accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--color-accent) 40%, transparent); text-underline-offset: 3px; }
+  .markdown-message a:hover { text-decoration-color: currentColor; }
+  .markdown-message a:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 2px; }
+  .markdown-message code { font: .95em/1.6 var(--font-mono); background: var(--color-surface-alt); border: 1px solid var(--color-border-subtle); border-radius: 4px; padding: .1em .3em; }
+  .markdown-message pre { margin: .85em 0; max-width: 100%; overflow-x: auto; padding: 10px 12px; background: var(--color-surface-alt); border: 1px solid var(--color-border-subtle); border-radius: 7px; line-height: 1.7; white-space: pre; overflow-wrap: normal; tab-size: 2; }
+  .markdown-message pre code { font-size: 10px; padding: 0; border: none; background: none; border-radius: 0; }
+  .markdown-message blockquote { margin: .85em 0; padding: 2px 0 2px 12px; border-left: 3px solid var(--color-border); color: var(--color-secondary); }
+  .markdown-message blockquote > :last-child { margin-bottom: 0; }
+  .markdown-message hr { margin: 1.2em 0; border: none; border-top: 1px solid var(--color-border); }
+  .markdown-message .markdown-table { max-width: 100%; overflow-x: auto; margin: .85em 0; }
+  .markdown-message table { border-collapse: collapse; min-width: 100%; font-size: 10px; }
+  .markdown-message th, .markdown-message td { border: 1px solid var(--color-border); padding: 5px 8px; text-align: left; min-width: 80px; }
+  .markdown-message th { background: var(--color-surface-alt); font-weight: 600; }
+  .markdown-message [align="center"] { text-align: center; }
+  .markdown-message [align="right"] { text-align: right; }
+}

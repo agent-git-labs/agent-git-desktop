@@ -1,0 +1,15 @@
+.discord-settings { min-width: 0; }
+.discord-settings > p { margin-bottom: 18px; line-height: 1.7; }
+.discord-settings form > .field-label { margin-top: 18px; }
+.discord-settings .form-input { width: 100%; min-width: 0; margin-bottom: 0; }
+.discord-settings form > .subtle { margin-top: 8px; line-height: 1.7; }
+.discord-settings .bridge-keychain-save, .discord-settings .bridge-keychain-stored { margin-top: 12px; }
+.discord-settings .bridge-keychain-save > input { padding: 8px; font-size: 11px; }
+.discord-settings .bridge-keychain-save > .bridge-help { flex-basis: 100%; }
+.discord-setup-help .text-button { display: inline-flex; align-items: center; gap: 4px; }
+.discord-settings-row { display: flex; align-items: center; gap: 8px; }
+.discord-settings-row .form-input { flex: 1; min-width: 0; }
+.discord-settings-row > button { flex-shrink: 0; }
+.discord-history-option { margin-top: 20px; }
+.discord-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 22px; }
+.discord-settings-actions > span { font-size: 11px; color: var(--color-secondary); }

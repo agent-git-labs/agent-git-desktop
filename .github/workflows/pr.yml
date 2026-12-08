@@ -1,0 +1,58 @@
+name: PR checks
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Version check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Validate package version against the PR base
+        env:
+          VERSION_BASE_REF: ${{ github.event.pull_request.base.sha }}
+        run: npm run check:version -- --base "$VERSION_BASE_REF"
+
+  test-build:
+    name: Test and build
+    needs: version
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Configure fixture commit identity
+        run: |
+          git config --global user.name 'Agent Git CI'
+          git config --global user.email 'ci@users.noreply.github.com'
+          git config --global commit.gpgsign false
+      - run: npm ci
+      - name: Run unit and Git regression tests
+        run: npm test
+      - name: Typecheck and build
+        run: npm run build

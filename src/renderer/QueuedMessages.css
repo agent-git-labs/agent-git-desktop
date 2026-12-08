@@ -1,0 +1,27 @@
+.queued-messages {
+  margin: 0;
+  border: 1px solid var(--color-border);
+  border-bottom: 0;
+  border-radius: var(--radius-large) var(--radius-large) 0 0;
+  background: var(--color-surface);
+  overflow: hidden;
+}
+.queued-messages + .composer { border-top-left-radius: 0; border-top-right-radius: 0; }
+.queued-messages-list { list-style: none; margin: 0; padding: 0; max-height: min(180px, 20vh); overflow: auto; overscroll-behavior: contain; }
+.queued-message { display: flex; align-items: center; gap: 4px; padding: 5px 7px; min-width: 0; position: relative; }
+.queued-message + .queued-message { border-top: 1px solid var(--color-border-subtle); }
+.queued-message.editing { background: var(--color-accent-soft); }
+.queued-message.dragging { opacity: .45; }
+.queued-message.drop-before::before, .queued-message.drop-after::after { content: ''; position: absolute; left: 3px; right: 3px; height: 2px; background: var(--color-accent); border-radius: 2px; pointer-events: none; }
+.queued-message.drop-before::before { top: 0; }
+.queued-message.drop-after::after { bottom: 0; }
+.queued-message .icon-button { width: 24px; height: 24px; flex-shrink: 0; }
+.queued-message-grip { color: var(--color-tertiary); cursor: grab; }
+.queued-message-grip:active { cursor: grabbing; }
+.queued-message-content { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; font-size: 11px; }
+.queued-message-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queued-message-count { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; color: var(--color-secondary); font-size: 10px; }
+.queued-message-editing { flex-shrink: 0; color: var(--color-accent); font-size: 10px; }
+.queued-message-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.composer-edit-state { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--color-secondary); font-size: 10px; }
+.composer-edit-state span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

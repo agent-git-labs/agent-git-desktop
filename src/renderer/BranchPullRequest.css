@@ -1,0 +1,27 @@
+@layer components {
+.branch-pr { display: flex; align-items: center; gap: 5px; position: relative; flex-shrink: 0; }
+.branch-pr-number, .branch-pr-status, .branch-pr-unavailable { display: flex; align-items: center; gap: 5px; padding: 5px 7px; border-radius: var(--radius-small); font-size: 10px; white-space: nowrap; }
+.branch-pr-number { border: 1px solid var(--color-border); color: var(--color-accent); }
+.branch-pr-number small { color: var(--color-tertiary); font-size: 9px; }
+.branch-pr-number:hover, .branch-pr-status:hover, .branch-pr-unavailable:hover { background: var(--color-hover); }
+.branch-pr-status, .branch-pr-unavailable { color: var(--color-secondary); }
+.branch-pr .pass { color: var(--color-success); }
+.branch-pr .fail, .branch-pr .error, .branch-pr-unavailable { color: var(--color-danger); }
+.branch-pr .pending { color: var(--color-warning); }
+.branch-pr-popover { position: absolute; top: 35px; right: 0; width: 330px; max-height: 380px; overflow: auto; padding: 9px; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius); box-shadow: var(--shadow-sheet); -webkit-app-region: no-drag; }
+.branch-pr-heading { display: flex; justify-content: space-between; align-items: center; font-size: 11px; }
+.branch-pr-title { display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 4px; text-align: left; color: var(--color-accent); font-size: 11px; }
+.branch-pr-title svg, .branch-pr-check > svg { flex-shrink: 0; }
+.branch-pr-popover p { padding: 8px 4px; color: var(--color-secondary); font-size: 10px; overflow-wrap: anywhere; }
+.branch-pr-check { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 4px; border-top: 1px solid var(--color-border-subtle); text-align: left; }
+.branch-pr-check:not(:disabled):hover { background: var(--color-hover); }
+.branch-pr-check:disabled { opacity: 1; }
+.branch-pr-check span { flex: 1; min-width: 0; }
+.branch-pr-check strong, .branch-pr-check small { display: block; overflow-wrap: anywhere; }
+.branch-pr-check strong { color: var(--color-text); font-size: 11px; font-weight: 500; }
+.branch-pr-check small { color: var(--color-secondary); font-size: 9px; margin-top: 2px; }
+.branch-control { min-width: 0; }
+.branch-button { max-width: 210px; }
+.branch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 1150px) { .branch-pr-status > span { display: none; } .branch-button { max-width: 145px; } }
+}

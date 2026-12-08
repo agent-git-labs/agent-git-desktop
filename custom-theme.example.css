@@ -1,0 +1,12 @@
+/* Copy into Appearance > Custom CSS. More tokens: src/renderer/tokens.css. */
+:root,
+:root[data-theme='dark'] {
+  --color-accent: #9a73c5;
+  --sidebar-width: 250px;
+  --chat-width: 370px;
+  --font-size-code: 13px;
+}
+
+[data-part='step-card'] {
+  border-radius: 12px;
+}

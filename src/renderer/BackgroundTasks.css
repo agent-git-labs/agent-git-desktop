@@ -1,0 +1,6 @@
+.background-tasks { flex-shrink: 0; min-width: 0; max-height: 180px; overflow: auto; margin: 0 14px; padding: 6px 8px; border: 1px solid var(--color-border-subtle); border-radius: var(--radius); background: var(--color-surface); }
+.background-tasks-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px 4px; font-size: 10px; color: var(--color-secondary); }
+.background-tasks-heading strong { font-weight: 550; }
+.background-tasks-heading > span { flex-shrink: 0; color: var(--color-tertiary); font-size: 9px; }
+.background-tasks > .agent-notification { margin: 0; }
+.background-tasks .notification-heading { min-height: 27px; padding-top: 4px; padding-bottom: 4px; }

@@ -1,0 +1,24 @@
+@layer components {
+  .composer-model-controls { display: flex; align-items: center; gap: 1px; min-width: 0; flex: 1; }
+  .composer-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; min-height: 32px; padding-top: 3px; }
+  .composer-settings-row .composer-model-controls { flex: 1 1 0; justify-content: flex-end; margin-left: auto; max-width: 100%; }
+  .composer-settings-row .composer-model-trigger[data-kind='model'] { max-width: 150px; flex: 1 1 auto; }
+  .composer-settings-row .composer-model-trigger[data-kind='effort'] { max-width: 85px; flex: 0 0 auto; color: var(--color-agent); }
+  .composer-model-trigger { display: inline-flex; align-items: center; gap: 4px; min-width: 0; min-height: 27px; padding: 4px 6px; border-radius: var(--radius-small); color: var(--color-secondary); font-size: 11px; line-height: 18px; white-space: nowrap; }
+  .composer-model-trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .composer-model-trigger > svg { color: var(--color-tertiary); }
+  .composer-model-trigger:not(:disabled):hover, .composer-model-trigger[aria-expanded='true'] { color: var(--color-text); background: var(--color-hover); }
+  .composer-model-trigger:disabled { opacity: .55; }
+  .composer-model-trigger[data-kind='model'] { max-width: 150px; }
+  .composer-model-trigger[data-kind='effort'] { flex-shrink: 0; }
+  .composer-model-popover { position: fixed; z-index: 100; display: flex; flex-direction: column; padding: 5px; border: 1px solid var(--color-border); border-radius: 11px; background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-sheet); overflow: hidden; -webkit-app-region: no-drag; }
+  .composer-model-heading { flex-shrink: 0; padding: 5px 9px 7px; color: var(--color-tertiary); font-size: 10px; font-weight: 500; }
+  .composer-model-options { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 1px; outline: none; scrollbar-gutter: stable; }
+  .composer-model-options:focus-visible { outline: none; }
+  .composer-model-option { display: flex; align-items: center; gap: 12px; padding: 9px 8px; border-radius: 6px; cursor: pointer; }
+  .composer-model-option.focused { background: var(--color-hover); }
+  .composer-model-choice { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 3px; }
+  .composer-model-name { font-size: 12px; font-weight: 500; line-height: 18px; overflow-wrap: anywhere; }
+  .composer-model-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--color-secondary); font-size: 10px; line-height: 16px; overflow-wrap: anywhere; }
+  .composer-model-check { width: 14px; flex: 0 0 14px; color: var(--color-text); }
+}

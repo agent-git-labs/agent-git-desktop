@@ -1,0 +1,61 @@
+@layer components {
+  .bridge-panel { padding: 18px 24px; min-width: 0; color: var(--color-text); }
+  .bridge-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+  .bridge-heading h3 { font-size: 14px; margin-bottom: 6px; }
+  .bridge-heading p, .bridge-help { font-size: 11px; color: var(--color-secondary); line-height: 1.7; }
+  .bridge-heading > div:last-child { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .bridge-heading > div:first-child { display: block; flex-shrink: 1; }
+  .bridge-tabs { display: flex; gap: 6px; padding-bottom: 12px; margin-bottom: 18px; border-bottom: 1px solid var(--color-border-subtle); }
+  .bridge-tabs > button { padding: 8px 14px; border-radius: 7px; font-size: 12px; color: var(--color-secondary); }
+  .bridge-tabs > button:hover { background: var(--color-hover); }
+  .bridge-tabs > button[aria-selected="true"] { background: var(--color-selected); color: var(--color-accent); }
+  .bridge-error, .bridge-notice { padding: 9px 11px; border-radius: 7px; margin-bottom: 12px; font-size: 11px; overflow-wrap: anywhere; }
+  .bridge-error { background: var(--color-danger-soft); color: var(--color-danger); }
+  .bridge-notice { display: flex; align-items: center; gap: 7px; background: var(--color-success-soft); color: var(--color-success); }
+  .bridge-form { display: grid; grid-template-columns: 1fr 1fr; gap: 11px 14px; padding: 14px; background: var(--color-surface-alt); border: 1px solid var(--color-border); border-radius: 9px; margin-bottom: 16px; }
+  .bridge-form label { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: 11px; color: var(--color-secondary); }
+  .bridge-form input, .bridge-form select { width: 100%; min-width: 0; padding: 7px 8px; font-size: 11px; }
+  .bridge-field-wide, .bridge-form-actions { grid-column: 1 / -1; }
+  .bridge-form-actions { display: flex; justify-content: flex-end; gap: 7px; }
+  .bridge-workspace { display: grid; grid-template-columns: minmax(120px, 175px) minmax(0, 1fr); gap: 16px; }
+  .bridge-connections { display: flex; flex-direction: column; gap: 4px; border-right: 1px solid var(--color-border-subtle); padding-right: 12px; }
+  .bridge-connections > button { display: grid; grid-template-columns: 10px 1fr; grid-template-rows: auto auto auto; column-gap: 6px; row-gap: 2px; align-items: start; text-align: left; padding: 10px; border-radius: 7px; min-width: 0; }
+  .bridge-connections > button .bridge-status-dot { grid-row: 1; grid-column: 1; margin-top: 3px; }
+  .bridge-connections > button > strong { grid-column: 2; grid-row: 1; }
+  .bridge-connections > button > span:not(.bridge-status-dot) { grid-column: 2; grid-row: 2; }
+  .bridge-connections > button > small { grid-column: 2; grid-row: 3; }
+  .bridge-connections > button:hover { background: var(--color-hover); }
+  .bridge-connections > button.selected { background: var(--color-selected); }
+  .bridge-connections strong { font-size: 12px; overflow-wrap: anywhere; }
+  .bridge-connections span, .bridge-connections small { font-size: 10px; color: var(--color-secondary); }
+  .bridge-connections .bridge-missing-credential { color: var(--color-warning); }
+  .bridge-status-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; margin-top: 1px; }
+  .bridge-status-dot.connected { background: var(--color-success, #22c55e); }
+  .bridge-status-dot.error { background: var(--color-danger, #ef4444); }
+  .bridge-status-dot.backoff { background: var(--color-warning, #f59e0b); animation: bridge-status-blink 1s step-start infinite; }
+  .bridge-status-dot.disconnected { background: transparent; border: 1.5px solid var(--color-secondary); }
+  @keyframes bridge-status-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
+  @media (prefers-reduced-motion: reduce) { .bridge-status-dot.backoff { animation: none; opacity: 0.7; } }
+  .bridge-detail { min-width: 0; }
+  .bridge-toolbar { display: flex; align-items: center; gap: 3px; }
+  .bridge-toolbar > strong { flex: 1; font-size: 13px; overflow-wrap: anywhere; }
+  .bridge-channel { display: flex; flex-direction: column; gap: 4px; color: var(--color-secondary); font-size: 11px; overflow-wrap: anywhere; }
+  .bridge-channel code { font-size: 10px; }
+  .bridge-actions { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0 16px; }
+  .bridge-detail h4 { font-size: 12px; margin-bottom: 5px; }
+  .bridge-empty { font-size: 11px; color: var(--color-tertiary); padding: 20px 8px; line-height: 1.7; }
+  .bridge-send { display: flex; flex-direction: column; align-items: flex-end; gap: 7px; }
+  .bridge-send textarea { width: 100%; font-size: 11px; padding: 9px; resize: vertical; min-height: 65px; max-height: 180px; }
+  .bridge-autosync { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--color-border-subtle); }
+  .bridge-autosync h4 { font-size: 12px; margin-bottom: 8px; }
+  .bridge-autosync-status { font-size: 10px; color: var(--color-secondary); display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; }
+  .bridge-error-inline { color: var(--color-danger); }
+  .bridge-autosync-label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--color-secondary); margin-bottom: 8px; }
+  .bridge-autosync-senders { width: 100%; font-size: 11px; padding: 7px; resize: vertical; font-family: var(--font-mono, monospace); }
+  .bridge-autosync-interval { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--color-secondary); margin-bottom: 10px; }
+  .bridge-autosync-interval input { width: 100px; padding: 5px 8px; font-size: 11px; }
+  .bridge-autosync-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+}
+.bridge-keychain-stored { display: flex; align-items: center; gap: 4px; color: var(--color-success, #3fb950); }
+.bridge-keychain-save { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bridge-keychain-save input { flex: 1 1 180px; min-width: 0; }

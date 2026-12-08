@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#202125">
+  <meta name="description" content="A local macOS workspace for you, Codex, and Claude Code. Run isolated conversations, review every Step, and take your work from an idea to a pull request.">
+  <meta property="og:title" content="Agent Git — Your agents. Your branches. Your call.">
+  <meta property="og:description" content="The local Git workspace for humans and coding agents. Build in parallel. Review every change. Ship with confidence.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://agent-git-labs.github.io/agent-git-desktop/">
+  <meta property="og:image" content="https://agent-git-labs.github.io/agent-git-desktop/assets/social.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="https://agent-git-labs.github.io/agent-git-desktop/">
+  <title>Agent Git — Your agents. Your branches. Your call.</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
+  <link rel="stylesheet" href="./site.css">
+  <link rel="stylesheet" href="./explanations.css">
+  <script src="./site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <a class="wordmark" href="./" aria-label="Agent Git home"><img src="./assets/mark.svg" width="32" height="32" alt=""><span>agent<span class="wordmark-light">git</span><span class="wordmark-dot">.</span></span></a>
+    <nav class="desktop-nav" aria-label="Main navigation"><a href="#workspace">Product</a><a href="#workflow">Workflow</a><a href="./docs/">Docs <span aria-hidden="true">↗</span></a></nav>
+    <div class="nav-actions"><a class="github-link" href="https://github.com/agent-git-labs/agent-git-desktop" aria-label="Agent Git on GitHub"><svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .9a11.1 11.1 0 0 0-3.51 21.63c.55.1.76-.24.76-.54v-2.13c-3.09.67-3.75-1.31-3.75-1.31-.5-1.28-1.23-1.63-1.23-1.63-1.01-.69.08-.67.08-.67 1.11.08 1.7 1.14 1.7 1.14.99 1.69 2.6 1.2 3.23.91.1-.72.39-1.2.7-1.48-2.47-.28-5.06-1.24-5.06-5.49 0-1.21.43-2.2 1.14-2.98-.11-.28-.49-1.41.11-2.94 0 0 .93-.3 3.05 1.14A10.6 10.6 0 0 1 12 6.18c.94 0 1.89.13 2.78.37 2.12-1.44 3.05-1.14 3.05-1.14.6 1.53.22 2.66.11 2.94.71.78 1.14 1.77 1.14 2.98 0 4.26-2.59 5.2-5.07 5.48.4.35.75 1.02.75 2.06v3.12c0 .3.2.65.76.54A11.1 11.1 0 0 0 12 .9Z"/></svg></a><a class="button button-small" href="#download">Get Agent Git <span aria-hidden="true">↗</span></a><button class="mobile-menu-button" aria-label="Open navigation" aria-controls="mobile-nav" aria-expanded="false"><span></span><span></span></button></div>
+    <nav id="mobile-nav" class="mobile-nav" aria-label="Mobile navigation" hidden><a href="#workspace">Product</a><a href="#workflow">Workflow</a><a href="./docs/">Documentation</a><a href="https://github.com/agent-git-labs/agent-git-desktop">GitHub</a></nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="hero section-width" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <a class="release-tag" href="https://github.com/agent-git-labs/agent-git-desktop/releases/tag/v0.1.0"><span class="status-dot"></span><span>INTRODUCING AGENT GIT <b>0.1.0</b></span><span aria-hidden="true">↗</span></a>
+        <h1 id="hero-title">Your agents.<br>Your branches.<br><em>Your call.</em></h1>
+        <p class="hero-description">A home for you and your coding agents.<br>Build in parallel. Review every change.<br>Keep the whole story in Git.</p>
+        <div class="hero-actions"><a class="button button-primary" href="#download"><svg width="18" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.1 12.4c0-2 1.7-3 1.8-3.1-1-1.5-2.6-1.7-3.1-1.7-1.3-.2-2.6.8-3.2.8-.7 0-1.7-.8-2.8-.8-1.4 0-2.8.9-3.5 2.1-1.5 2.6-.4 6.5 1 8.6.7 1 1.5 2.1 2.6 2 1 0 1.5-.7 2.8-.7 1.3 0 1.7.7 2.9.7 1.2 0 1.9-1 2.6-2 .8-1.2 1.2-2.4 1.2-2.5-.1 0-2.3-.9-2.3-3.4ZM15 6.3c.6-.8 1.1-1.9 1-3-.9.1-2 .6-2.7 1.4-.6.7-1.2 1.8-1.1 2.9 1 .1 2.1-.5 2.8-1.3Z"/></svg>Download for macOS <span aria-hidden="true">↓</span></a><a class="text-link" href="./docs/">Read the docs <span aria-hidden="true">↗</span></a></div>
+        <div class="hero-meta"><span>LOCAL WORKSPACE</span><i></i><span>YOUR EXISTING AGENTS</span><i></i><span>SOURCE ON GITHUB</span></div>
+      </div>
+      <div class="branch-scene" role="img" aria-label="Work flows from you through isolated Codex and Claude Code branches, then returns to the main repository.">
+        <div class="scene-grid"></div><div class="scene-orbit orbit-one"></div><div class="scene-orbit orbit-two"></div>
+        <div class="scene-topline"><span class="mono">ONE REPO. ROOM TO EXPLORE.</span><span class="scene-counter"><span class="status-dot"></span>Parallel worktrees</span></div>
+        <div class="branch-map">
+          <svg class="branch-lines" viewBox="0 0 600 570" fill="none" aria-hidden="true">
+            <defs><linearGradient id="line-gradient" x1="300" y1="92" x2="300" y2="482" gradientUnits="userSpaceOnUse"><stop stop-color="#82a8ff" stop-opacity=".08"/><stop offset=".5" stop-color="#82a8ff"/><stop offset="1" stop-color="#82a8ff" stop-opacity=".12"/></linearGradient></defs>
+            <path class="rail rail-center" d="M300 92V482"/>
+            <path class="rail rail-left" d="M300 92C300 147 120 122 120 195V358C120 421 300 413 300 482"/>
+            <path class="rail rail-right" d="M300 92C300 147 480 122 480 195V358C480 421 300 413 300 482"/>
+            <circle cx="300" cy="92" r="6" fill="#82a8ff"/><circle cx="300" cy="482" r="6" fill="#82a8ff"/>
+            <circle class="traveller traveller-one" r="4" fill="#a6c1ff"/><circle class="traveller traveller-two" r="4" fill="#b4a5ee"/><circle class="traveller traveller-three" r="3" fill="#fff"/>
+            <circle cx="120" cy="210" r="10" stroke="#82a8ff" stroke-opacity=".3"/><circle cx="120" cy="210" r="4" fill="#82a8ff"/>
+            <circle cx="480" cy="325" r="10" stroke="#b4a5ee" stroke-opacity=".3"/><circle cx="480" cy="325" r="4" fill="#b4a5ee"/>
+          </svg>
+          <div class="scene-root"><img src="./assets/mark.svg" alt="" width="23" height="23"><span>your next big thing</span><span class="mono">main</span></div>
+          <div class="branch-node branch-node-codex"><span class="branch-node-icon" aria-hidden="true"><span class="codex-logo"></span></span><strong>Codex</strong><span>Your feature. Its own branch.</span></div>
+          <div class="branch-node branch-node-claude"><span class="branch-node-icon">✳</span><strong>Claude Code</strong><span>Another idea. Room to explore.</span></div>
+          <div class="human-marker"><span class="human-avatar">Y</span><div><strong>You</strong><span>Review. Refine. Ship.</span></div><svg viewBox="0 0 24 24" width="23" height="23" aria-hidden="true"><path d="m5 12 4 4L19 6" stroke="currentColor" stroke-width="1.5" fill="none"/></svg></div>
+        </div>
+        <div class="scene-bottomline"><span><span class="tiny-dot"></span> ISOLATED BY DESIGN</span><span>CONNECTED BY GIT <span aria-hidden="true">↗</span></span></div>
+      </div>
+    </section>
+
+    <div class="compatibility section-width"><span class="eyebrow">THE TOOLS YOU ALREADY TRUST</span><div class="compatibility-tools"><span><b class="tool-glyph codex-logo" aria-hidden="true"></b> Codex</span><span><b class="tool-glyph claude-symbol">✳</b> Claude Code</span><span><b class="git-glyph">◇</b> Git</span><span><b class="tool-glyph">⌘</b> GitHub</span><span><b class="tool-glyph">#</b> Discord</span></div></div>
+
+    <section id="workspace" class="workspace-section section-width" aria-labelledby="workspace-title">
+      <div class="section-intro"><div><p class="eyebrow"><span>01 /</span> THE WORKSPACE</p><h2 id="workspace-title">More than a chat.<br><span class="muted">A place to make things.</span></h2></div><p>Your editor, agent conversations, and Git history,<br class="desktop-break"> together in one local workspace.<br class="desktop-break"> Every change has a place. Every decision is yours.</p></div>
+      <div class="screenshot-story" id="screenshot-story">
+        <div class="screenshot-stage">
+          <div class="demo-toolbar"><div class="demo-tabs" role="tablist" aria-label="Explore Agent Git">
+            <button id="tab-welcome" class="demo-tab active" type="button" role="tab" aria-selected="true" aria-controls="screenshot-panel" data-view="welcome">01 <span>Start</span></button>
+            <button id="tab-prompt" class="demo-tab" type="button" role="tab" aria-selected="false" aria-controls="screenshot-panel" tabindex="-1" data-view="prompt">02 <span>Prompt</span></button>
+            <button id="tab-review" class="demo-tab" type="button" role="tab" aria-selected="false" aria-controls="screenshot-panel" tabindex="-1" data-view="review">03 <span>Review</span></button>
+            <button id="tab-steer" class="demo-tab" type="button" role="tab" aria-selected="false" aria-controls="screenshot-panel" tabindex="-1" data-view="steer">04 <span>Steer</span></button>
+            <button id="tab-whatif" class="demo-tab" type="button" role="tab" aria-selected="false" aria-controls="screenshot-panel" tabindex="-1" data-view="whatif">05 <span>What if</span></button>
+          </div><span class="demo-note"><span class="status-dot"></span> CAPTURED IN AGENT GIT</span></div>
+          <figure class="product-capture" id="screenshot-panel" role="tabpanel" aria-labelledby="tab-welcome" tabindex="0">
+            <a class="screenshot-link" href="./assets/screenshots/welcome-dark.png" target="_blank" rel="noopener" aria-label="Open the full-size Agent Git start screenshot"><img id="product-screenshot" src="./assets/screenshots/welcome-dark.png" alt="The actual Agent Git welcome screen in English with its project picker and introductory walkthrough." width="1500" height="931" loading="lazy"></a>
+            <figcaption class="capture-label"><span>Agent Git for macOS · English interface · Built-in sample workspace</span><a id="screenshot-fullsize" href="./assets/screenshots/welcome-dark.png" target="_blank" rel="noopener">View full size ↗</a></figcaption>
+          </figure>
+          <div class="demo-caption"><p id="screenshot-caption">Open a local repository or explore the built-in sample workspace.</p><button id="screenshot-next" class="text-link" type="button">Next: Prompt <span aria-hidden="true">→</span></button></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="workflow" class="workflow-section section-width reveal" aria-labelledby="workflow-title"><div class="section-intro"><div><p class="eyebrow"><span>02 /</span> THE HUMAN STAYS IN THE LOOP</p><h2 id="workflow-title">Move fast.<br><em>Keep your bearings.</em></h2></div><a class="text-link" href="./docs/quickstart/">Your first conversation <span aria-hidden="true">↗</span></a></div>
+      <div class="feature-grid">
+        <article class="feature-card feature-large"><div class="feature-heading"><span class="feature-number">01</span><span class="mini-label">PARALLEL, WITHOUT THE TANGLE</span></div><h3>One conversation.<br>One worktree.</h3><p>Explore a feature with Codex while Claude Code tackles a fix. Each conversation has its own files, branch, and history. Come back when you’re ready.</p><div class="mini-branches" aria-hidden="true"><span class="mini-main">main <i></i></span><div><span><i class="blue-dot"></i>feature/onboarding <b>CODEX</b></span><span><i class="lavender"></i>fix/query-cache <b>CLAUDE</b></span><span><i class="sand"></i>explore/navigation <b>YOU</b></span></div></div><a class="feature-link" href="./docs/conversations/">Explore worktrees <span>↗</span></a></article>
+        <article class="feature-card"><div class="feature-heading"><span class="feature-number">02</span><span class="mini-label">A HISTORY YOU CAN FOLLOW</span></div><h3>Small Steps.<br>Clear decisions.</h3><p>Human edits and agent turns become Steps. Inspect their diffs, understand the reasoning, or fork from an earlier point.</p><div class="step-stack" aria-hidden="true"><div><span class="step-dot human"></span>Your finishing touches<span>+8</span></div><div><span class="step-dot"></span>Agent implementation<span>+124</span></div><div><span class="step-dot done"></span>A clean starting point<span>✓</span></div></div><a class="feature-link" href="./docs/steps/">Meet Steps <span>↗</span></a></article>
+        <article class="feature-card"><div class="feature-heading"><span class="feature-number">03</span><span class="mini-label">YOUR WORK, WITH YOU</span></div><h3>Keep the thread<br>going in Discord.</h3><p>Connect a conversation to a channel or thread. Send a message, follow the reply, expand tool details, and answer approvals.</p><a class="discord-section-jump" href="#discord"><span class="discord-jump-mark" aria-hidden="true">#</span><span>Same conversation.<br>Another place to continue.</span><span aria-hidden="true">↓</span></a><a class="feature-link" href="#discord">Continue in Discord <span>↓</span></a></article>
+        <article class="feature-card feature-bottom"><div><div class="feature-heading"><span class="feature-number">04</span><span class="mini-label">ONE WORKSPACE, TWO PERSPECTIVES</span></div><h3>Built for humans.<br>Available to agents.</h3><p>The desktop MCP interface lets your agent inspect the workspace, explain a diff, and work with conversations through the same approval flow.</p><a class="feature-link" href="./docs/mcp/">Explore desktop MCP <span>↗</span></a></div><div class="mcp-terminal"><div><span class="tiny-dot"></span><span class="mono">agent-git / MCP</span><span class="terminal-badge">CONNECTED</span></div><pre><span class="terminal-dim">// Understand the workspace</span>
+state = <span class="terminal-accent">desktop_state</span>()
+<span class="terminal-accent">conversation_list</span>()
+
+<span class="terminal-dim">// Read saved explanations</span>
+<span class="terminal-accent">diff_explanations</span>({
+  <span class="terminal-dim">workspacePath:</span> state.context.workspacePath
+})</pre><span class="terminal-footnote"><a href="./docs/mcp/">See tool reference ↗</a></span></div></article>
+      </div>
+    </section>
+
+    <section id="explanations" class="explanations-section section-width reveal" aria-labelledby="explanations-title">
+      <div class="explanations-intro">
+        <div>
+          <p class="eyebrow"><span>03 /</span> AI EXPLAINS ITS CHANGES</p>
+          <h2 id="explanations-title">AI explains the change.<br> <em>You make the call.</em></h2>
+        </div>
+        <div class="explanations-lead">
+          <p>Read what changed, where it changed, and why it matters. <strong>Saved explanations stay with their Steps</strong>, ready to revisit alongside the original diff.</p>
+          <a class="text-link" href="./docs/steps/#saved-explanations">Explore saved explanations <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+      <ol class="explanation-reading-path" aria-label="How to read a change explanation">
+        <li><span class="path-number" aria-hidden="true">01</span><h3>File</h3><p>Find the part of the project that changed.</p></li>
+        <li><span class="path-number" aria-hidden="true">02</span><h3>Method</h3><p>See the function or class responsible.</p></li>
+        <li><span class="path-number" aria-hidden="true">03</span><h3>Before / After</h3><p>Understand how the behavior is different.</p></li>
+        <li><span class="path-number" aria-hidden="true">04</span><h3>Why it matters</h3><p>Connect the implementation to the problem it solves.</p></li>
+      </ol>
+      <figure class="explanation-capture">
+        <a class="explanation-image-link" href="./assets/screenshots/explanation-dark.png" target="_blank" rel="noopener" aria-label="View the full-size Agent Git Step explanation screenshot">
+          <img src="./assets/screenshots/explanation-dark.png" width="3000" height="1862" loading="lazy" alt="Agent Git's Step details showing a saved English explanation of changed files, before-and-after behavior, and the purpose of the change.">
+        </a>
+        <figcaption><span><i aria-hidden="true"></i>Step details · The explanation stays with the work</span><a href="./assets/screenshots/explanation-dark.png" target="_blank" rel="noopener">View full size ↗</a></figcaption>
+      </figure>
+      <p class="explanations-footnote"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M7 4v10a4 4 0 0 0 4 4h7M14 14l4 4-4 4"/><circle cx="7" cy="4" r="2.5"/></svg>Return from the saved explanation to its linked diff, whenever you need the details.</p>
+    </section>
+
+    <section id="discord" class="discord-section section-width reveal" aria-labelledby="discord-title">
+      <div class="discord-section-copy">
+        <p class="eyebrow"><span>04 /</span> THE CONVERSATION CONTINUES</p>
+        <div class="discord-section-label"><span aria-hidden="true">#</span> AGENT GIT + DISCORD</div>
+        <h2 id="discord-title">Keep the<br>conversation<br> <em>close.</em></h2>
+        <p class="discord-section-description">Your next thought does not have to wait.<br>Send it in Discord. Pick up the same conversation in Agent Git.</p>
+        <ul class="discord-benefits">
+          <li><span class="discord-benefit-icon" aria-hidden="true">⌁</span><div><strong>A channel. A thread. Your choice.</strong><p>Give each conversation a channel, or keep the project together with a thread for every conversation.</p></div></li>
+          <li><span class="discord-benefit-icon" aria-hidden="true">≡</span><div><strong>The details, when you need them.</strong><p>Follow replies and compact tool cards. Expand a card to see what happened without losing the thread.</p></div></li>
+          <li><span class="discord-benefit-icon" aria-hidden="true">✓</span><div><strong>Your approval still matters.</strong><p>Allow or deny execution requests in Discord. Reply to agent questions in Agent Git.</p></div></li>
+        </ul>
+        <a class="button button-outline discord-connect-link" href="./docs/discord/">Connect Discord <span aria-hidden="true">↗</span></a>
+        <p class="discord-upload-note">You confirm in Discord before local history is uploaded.</p>
+      </div>
+      <figure class="discord-section-visual">
+        <div class="discord-visual-orbit" aria-hidden="true"></div>
+        <div class="discord-visual-heading" aria-hidden="true"><span><i></i> CONNECTED TO YOUR WORKSPACE</span><span>↗</span></div>
+        <a class="discord-image-frame" href="./assets/discord-showcase.png" target="_blank" rel="noopener" aria-label="View the Discord conversation in full size"><img src="./assets/discord-showcase.png" alt="Discord conversation with a compact tool call, an agent question, and an execution approval with Allow once and Deny." width="1920" height="2640" loading="lazy"></a>
+        <div class="discord-visual-footer" aria-hidden="true"><img src="./assets/mark.svg" alt="" width="20" height="20"><span>One conversation. Always in context.</span><span class="discord-visual-line"></span><span>#</span></div>
+      </figure>
+    </section>
+
+    <section class="principles section-width reveal"><p class="eyebrow"><span>05 /</span> GROUNDED IN YOUR WORKSPACE</p><div class="principles-grid"><div><span class="principle-icon">⌁</span><h3>Local by design.</h3><p>Repositories, worktrees, and Step history stay on your machine. Agents use your existing CLI setup and provider accounts.</p></div><div><span class="principle-icon">⌥</span><h3>Git all the way down.</h3><p>Real branches. Real commits. Ordinary pull requests. Keep using the tools and workflows you already know.</p></div><div><span class="principle-icon">◎</span><h3>Permission has a purpose.</h3><p>Review requests in context. Configure approval rules and keep an explicit hand on commits, pushes, and publication.</p></div></div></section>
+
+    <section id="download" class="download-section reveal" aria-labelledby="download-title"><div class="download-glow"></div><div class="section-width download-inner"><img class="download-icon" src="./assets/icon.svg" alt="Agent Git icon" width="82" height="82"><p class="eyebrow">MAKE ROOM FOR YOUR NEXT IDEA</p><h2 id="download-title">Good work starts<br>with a <em>clear workspace.</em></h2><p>Bring your repository. Bring your agents. Make it yours.</p><div class="download-buttons"><a class="button button-primary" href="https://github.com/agent-git-labs/agent-git-desktop/releases/download/v0.1.0/Agent-Git-0.1.0-macOS-arm64.dmg">Download for Apple Silicon <span aria-hidden="true">↓</span></a><a class="button button-outline" href="https://github.com/agent-git-labs/agent-git-desktop/releases/download/v0.1.0/Agent-Git-0.1.0-macOS-x64.dmg">Download for Intel <span aria-hidden="true">↓</span></a></div><p class="download-note">macOS · Version 0.1.0 · Unsigned preview builds<br>First time here? <a href="./docs/installation/">Read the installation guide ↗</a></p></div></section>
+  </main>
+  <footer class="site-footer section-width"><a class="wordmark" href="./"><img src="./assets/mark.svg" alt="" width="28" height="28"><span>agent<span class="wordmark-light">git</span><span class="wordmark-dot">.</span></span></a><span class="footer-tagline">A little more clarity. A lot more possibility.</span><nav aria-label="Footer"><a href="./docs/">Docs</a><a href="https://github.com/agent-git-labs/agent-git-desktop/releases">Releases</a><a href="https://github.com/agent-git-labs/agent-git-desktop">GitHub ↗</a></nav><span class="footer-bottom">Made for the way you work.</span><button class="motion-toggle" type="button" aria-pressed="false">Pause motion <span aria-hidden="true">Ⅱ</span></button></footer>
+</body>
+</html>
