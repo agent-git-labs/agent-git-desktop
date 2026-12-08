@@ -1,5 +1,5 @@
 import type { LanguagePreference, LanguageSettings } from './i18n';
-import type { DraftSettings } from './draft-settings';
+import type { DraftSettings, DraftSettingsState, ProjectDraftSettingsUpdate } from './draft-settings';
 import type { GitHubApi } from './github-types';
 import type { BridgeApi, BridgeStatus, DiscordSettings } from './bridge-types';
 import type { AiActionsApi, ExplanationProgress, SidecarApi, SidecarSettings } from './ai-types';
@@ -86,7 +86,7 @@ export type AgentEvent = (
   | { type: 'conversation-fork-progress'; workspacePath: string; stepId: string; phase: ConversationForkPhase }
   | { type: 'explanation-progress'; progress: ExplanationProgress }
   | { type: 'view-command'; id: string; command: DesktopViewCommand }
-  | { type: 'settings-changed'; theme?: ThemeSettings; input?: InputSettings; language?: LanguageSettings; drafts?: DraftSettings; agent?: AgentSelection; harness?: HarnessId; sidecar?: SidecarSettings; secrets?: SecretInfo[]; discord?: DiscordSettings }
+  | { type: 'settings-changed'; theme?: ThemeSettings; input?: InputSettings; language?: LanguageSettings; drafts?: DraftSettings; projectDrafts?: { repositoryPath: string; overrides: Partial<DraftSettings> }; agent?: AgentSelection; harness?: HarnessId; sidecar?: SidecarSettings; secrets?: SecretInfo[]; discord?: DiscordSettings }
   | { type: 'caffeine'; enabled: boolean }
   | { type: 'message'; message: ChatMessage }
   | { type: 'delta'; text: string; messageId: string; harness?: HarnessId }
@@ -142,6 +142,8 @@ export interface DesktopApi {
   setInputSettings(settings: InputSettings): Promise<InputSettings>;
   getDraftSettings(): Promise<DraftSettings>;
   setDraftSettings(update: Partial<DraftSettings>): Promise<DraftSettings>;
+  getDraftSettingsState(repositoryPath?: string): Promise<DraftSettingsState>;
+  setProjectDraftSettings(repositoryPath: string, update: ProjectDraftSettingsUpdate): Promise<DraftSettingsState>;
   getCommitSigning(workspacePath: string): Promise<CommitSigningSettings>;
   setCommitSigning(settings: CommitSigningSettings, workspacePath: string): Promise<CommitSigningSettings>;
   chooseCommitSigningPath(kind: 'key' | 'program'): Promise<string | null>;
@@ -166,13 +168,14 @@ export interface DesktopApi {
   diff(stepIds: string[], path: string): Promise<FileDiff>;
   commitSteps(stepIds: string[], message: string, workspacePath?: string, signingEnabled?: boolean): Promise<Repository>;
   createBranch(name: string, options?: CreateBranchOptions, workspacePath?: string): Promise<Repository>;
-  checkoutBranch(name: string, mode?: 'carry' | 'hide', ref?: string): Promise<Repository>;
+  createBranchFromDraft(name: string, draft: QueuedAgentContent, workspacePath: string): Promise<{ repository: Repository; draft: QueuedAgentContent }>;
+  checkoutBranch(name: string, mode?: 'carry' | 'hide', ref?: string, workspacePath?: string): Promise<Repository>;
   deleteBranch(name: string, options?: { deleteRemote?: boolean }): Promise<Repository>;
   gitOperation(operation: 'fetch' | 'pull' | 'push'): Promise<Repository>;
   pullRequests(): Promise<PullRequest[]>;
   createPullRequest(input: {title: string; body: string; draft: boolean; base?: string}): Promise<string>;
   openExternal(url: string): Promise<void>;
-  startAgent(input: AgentRequest): Promise<void>;
+  startAgent(input: AgentRequest, workspacePath?: string, conversationId?: string): Promise<void>;
   agentModels(harness?: HarnessId): Promise<AgentModel[]>;
   listConversations(): Promise<CodexThreadSummary[]>;
   currentConversation(): Promise<CodexThreadHistory | null>;

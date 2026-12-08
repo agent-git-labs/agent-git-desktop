@@ -67,7 +67,7 @@ function FunctionList({ profiles, update }: { profiles: SidecarProfiles; update:
   };
   const toggleAutomatic = (action: SidecarAction, enabled: boolean) => {
     const next = { ...automatic };
-    if (enabled) next[action] = true; else delete next[action];
+    next[action] = enabled;
     update('smart', { automatic: next });
   };
   return <div className="sidecar-functions" data-part="sidecar-functions">

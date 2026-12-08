@@ -47,6 +47,81 @@ async function answer(input: AiActionRunInput, text = 'The selected constant sup
   return 'The explanation was added.';
 }
 
+test('branch names use the unsent request and configured prompt without saving conversation history', async t => {
+  const f = await fixture(t), utterance = 'Make search include remote branches.';
+  f.setDraftSettings({ branchPrompt: 'Use the work/ prefix for every branch.' });
+  f.history().messages = [];
+  const before = await f.git('for-each-ref', '--format=%(refname)');
+  f.setRun(async input => {
+    assert.equal(input.action, 'branch-name');
+    assert.match(input.prompt, /Use the work\/ prefix/);
+    const source = JSON.parse(input.prompt.split('Source context:\n')[1]);
+    assert.deepEqual(source, { utterance, existingBranches: ['main'] });
+    assert.equal(input.mcp, undefined);
+    return JSON.stringify({ branchName: 'work/remote-branch-search' });
+  });
+  assert.deepEqual(await f.actions.generate({ kind: 'branch-name', workspacePath: f.root, utterance }), { branchName: 'work/remote-branch-search' });
+  assert.deepEqual(f.renames, []);
+  assert.deepEqual(f.history().messages, []);
+  assert.equal(await f.git('for-each-ref', '--format=%(refname)'), before);
+  assert.equal(await f.git('status', '--porcelain'), '');
+});
+
+test('invalid branch naming requests are rejected before reaching the model', async t => {
+  const f = await fixture(t), request = { kind: 'branch-name' as const, workspacePath: f.root, utterance: 'Fix search.' };
+  for (const utterance of [undefined, null, 42, '', '   ', 'bad\0request', 'x'.repeat(12_001)]) {
+    await assert.rejects(f.actions.generate({ ...request, utterance } as never), /Invalid user request/);
+  }
+  for (const extra of [{ stepIds: [] }, { base: 'main' }, { unknown: true }]) await assert.rejects(f.actions.generate({ ...request, ...extra } as never));
+  await assert.rejects(f.actions.generate({ ...request, kind: 'conversation-title' }), /only supported for branch naming/);
+  await assert.rejects(f.actions.generate({ ...request, workspacePath: '/another/repository' }), /conversation changed/);
+  assert.equal(f.calls.length, 0);
+});
+
+test('branch naming rejects invalid model names and never interprets command-shaped output', async t => {
+  const f = await fixture(t), request = { kind: 'branch-name' as const, workspacePath: f.root, utterance: 'Fix search.' };
+  for (const branchName of ['main', 'master', 'HEAD', 'Main', '../outside', '-force', 'feat/a..b', 'feat/test.lock', 'feat/bad name', 'feat/bad\nname', 'feat/bad\0name', 'x'.repeat(161), '界'.repeat(100)]) {
+    f.setRun(async () => JSON.stringify({ branchName }));
+    await assert.rejects(f.actions.generate(request), /invalid branch name|Invalid branchName/);
+  }
+  for (const raw of ['git switch -c feat/search', JSON.stringify({ branchName: 'feat/search', command: 'git push' }), JSON.stringify({ branchName: 42 })]) {
+    f.setRun(async () => raw); await assert.rejects(f.actions.generate(request));
+  }
+  assert.equal(await f.git('branch', '--show-current'), 'main');
+  assert.equal(await f.git('for-each-ref', '--format=%(refname)', 'refs/heads/', 'refs/remotes/'), 'refs/heads/main');
+});
+
+test('branch naming avoids local, remote, prefix, and newly created ref collisions', async t => {
+  const f = await fixture(t), request = { kind: 'branch-name' as const, workspacePath: f.root, utterance: 'Fix search.' };
+  await f.git('branch', 'feat/search');
+  await f.git('update-ref', 'refs/remotes/origin/feat/search-2', 'HEAD');
+  f.setRun(async () => {
+    await f.git('update-ref', 'refs/remotes/upstream/feat/search-3', 'HEAD');
+    return JSON.stringify({ branchName: 'feat/search' });
+  });
+  assert.equal((await f.actions.generate(request)).branchName, 'feat/search-4');
+  f.setRun(async () => JSON.stringify({ branchName: 'feat' }));
+  assert.equal((await f.actions.generate(request)).branchName, 'feat-2');
+  await f.git('branch', 'work');
+  f.setRun(async () => JSON.stringify({ branchName: 'work/search' }));
+  assert.equal((await f.actions.generate(request)).branchName, 'work-search');
+});
+
+test('branch names are discarded after conversation changes or cancellation and release the sidecar lock', async t => {
+  const f = await fixture(t), request = { kind: 'branch-name' as const, workspacePath: f.root, utterance: 'Fix search.' };
+  f.setRun(async () => { f.setContext({ conversationId: 'another-conversation' }); return JSON.stringify({ branchName: 'feat/search' }); });
+  await assert.rejects(f.actions.generate(request), /conversation changed/);
+  const controller = new AbortController();
+  f.setRun(async () => { controller.abort(); return JSON.stringify({ branchName: 'feat/search' }); });
+  await assert.rejects(f.actions.generate(request, controller.signal), /cancelled/);
+  const calls = f.calls.length;
+  await assert.rejects(f.actions.generate(request, controller.signal), /cancelled/);
+  assert.equal(f.calls.length, calls);
+  f.setRun(async () => JSON.stringify({ branchName: 'feat/search' }));
+  assert.equal((await f.actions.generate(request)).branchName, 'feat/search');
+  assert.deepEqual(f.renames, []);
+});
+
 test('Step summaries use the selected snapshot and atomically persist a generated title and summary', async t => {
   const f = await fixture(t);
   const repo = await f.repository.saveFile('source.ts', 'export const value = 3;\nexport const extra = 2;\n');

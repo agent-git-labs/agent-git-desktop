@@ -83,6 +83,17 @@ export class ConversationData {
     const path = join(directory, `${name}-${token}.${extension}`); await writeFile(path, content, { mode: 0o600, flag: 'wx' });
     return { id: token, name: `${name}.${extension}`, path, kind: 'text', size: Buffer.byteLength(content) };
   }
+  /** Validates source tokens before reading images for a new conversation's unsent draft. */
+  async draftImages(id: string, tokens: string[]): Promise<{ name: string; dataUrl: string }[]> {
+    const files = await this.attachments(id, tokens);
+    return Promise.all(files.map(async file => {
+      const extension = file.path.split('.').at(-1)!;
+      const mime = extension === 'jpg' ? 'jpeg' : extension;
+      const bytes = await readFile(file.path);
+      if (!bytes.length || bytes.length > 12 * 1024 * 1024) throw new Error('Images must be at most 12 MiB.');
+      return { name: file.name, dataUrl: `data:image/${mime};base64,${bytes.toString('base64')}` };
+    }));
+  }
   /** Writes secret values into this conversation's private temporary directory, readable only by the user. */
   async secretEnv(id: string, content: string): Promise<string> {
     const directory = join(this.directory(id), 'tmp');

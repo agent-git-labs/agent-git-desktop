@@ -38,6 +38,7 @@ try {
       branches: [
         { name: 'main', ref: 'refs/heads/main', current: true, remote: false },
         { name: 'feature/tabs', ref: 'refs/heads/feature/tabs', current: false, remote: false },
+        { name: 'origin/remote-only', ref: 'refs/remotes/origin/remote-only', current: false, remote: true },
       ],
     };
     const threads = [
@@ -140,9 +141,14 @@ try {
   await page.getByRole('textbox', { name: 'Search branches' }).fill('feature');
   await page.locator('.branch-popover .branch-row-switch').filter({ hasText: 'feature/tabs' }).waitFor();
   assert.equal(await page.locator('.branch-popover .branch-row-switch').count(), 1);
-  await page.getByRole('textbox', { name: 'Search branches' }).fill('missing');
-  await page.getByText('No matching local branches.').waitFor();
-  await page.keyboard.press('Escape');
+  await page.getByRole('textbox', { name: 'Search branches' }).fill('remote-only');
+  await page.locator('.branch-popover .branch-row-switch').filter({ hasText: 'origin/remote-only' }).waitFor();
+  assert.equal(await page.locator('.branch-popover .branch-row-switch').count(), 1);
+  await page.getByRole('textbox', { name: 'Search branches' }).fill('feature/missing');
+  await page.getByText('No matching branches.').waitFor();
+  await page.locator('.branch-search-empty button').click();
+  assert.equal(await page.locator('#branch-name').inputValue(), 'feature/missing');
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click();
 
   await page.getByRole('button', { name: 'Conversations', exact: true }).click();
   await page.getByRole('textbox', { name: 'Search conversations' }).fill('needle');

@@ -29,22 +29,26 @@ try {
     const efforts = values => values.map(reasoningEffort => ({ reasoningEffort, description: `${reasoningEffort} effort` }));
     const model = (name, isDefault, values) => ({ id: name, model: name, displayName: name, description: `${name} description`, isDefault, defaultReasoningEffort: values[0], supportedReasoningEfforts: efforts(values) });
     const catalogs = { codex: [model('Codex default', true, ['medium', 'high']), model('Codex fast', false, ['low', 'medium'])], claude: [model('Claude default', true, ['high', 'max']), model('Claude quick', false, ['low', 'medium'])] };
-    const actions = ['explanation', 'step-review', 'step-summary', 'conversation-title', 'commit-message', 'pr-description'];
+    const actions = ['explanation', 'step-review', 'step-summary', 'conversation-title', 'commit-message', 'pr-description', 'branch-name'];
     let settings = JSON.parse(localStorage.getItem('sidecar-fixture') ?? '{"codex":{"smart":{},"quick":{}},"claude":{"smart":{},"quick":{}}}');
+    for (const profiles of Object.values(settings)) profiles.automatic ??= Object.fromEntries(actions.filter(action => action !== 'step-review').map(action => [action, true]));
     const persist = () => localStorage.setItem('sidecar-fixture', JSON.stringify(settings));
     const state = window.sidecarTest = { emit, writes: [], catalogs: [], mainWrites: [], fail: false, failRead: false, failCatalog: '', delayed: '', releases: [], delayWrite: false, releaseWrite: null, delayRead: false, releaseRead: null, delayResponse: false, releaseResponse: null, external(next) { settings = structuredClone(next); persist(); emit({ type: 'settings-changed', sidecar: settings }); } };
     window.desktop = {
       getLanguage: async () => ({ preference: 'en', resolved: 'en' }), getInputSettings: async () => ({ sendShortcut: 'mod-enter' }),
       getDraftSettings: async () => structuredClone(defaultDraftSettings),
+      getDraftSettingsState: async repositoryPath => ({ global: structuredClone(defaultDraftSettings), project: {}, effective: structuredClone(defaultDraftSettings), repositoryPath }),
       getCommitSigning: async () => ({ enabled: false, format: 'openpgp', key: '', program: '' }),
       getTheme: async () => ({ mode: 'light', customCss: '' }), getCaffeine: async () => false,
       agentState: async () => ({ phase: 'idle', canSteer: false, queue: [] }),
       listConversations: async () => [], currentConversation: async () => null, conversationScope: async () => 'draft:sidecar',
-      info: async () => ({ version: 'test', platform: 'darwin', harnesses: [{ id: 'codex', installed: true, authenticated: true }, { id: 'claude', installed: true, authenticated: true }], github: { installed: false, authenticated: false }, recentPaths: [] }),
+      info: async () => ({ version: 'test', platform: 'darwin', harnesses: [{ id: 'codex', installed: true, authenticated: true }, { id: 'claude', installed: true, authenticated: true }], github: { installed: false, authenticated: false }, recentPaths: [], profile: { path: '/sidecar-profile', explicit: false } }),
       onAgentEvent: listener => { listeners.add(listener); return () => listeners.delete(listener); },
       agentModels: async harness => { state.catalogs.push(harness); const result = structuredClone(catalogs[harness]); if (state.delayed === harness) await new Promise(resolve => state.releases.push(resolve)); if (state.failCatalog === harness) throw new Error('Catalog fixture failed'); return result; },
       setAgentSelection: async (...args) => { state.mainWrites.push(args); throw new Error('Sidecars must not write the main agent selection.'); },
+      secrets: { list: async () => [] },
       approvals: {
+        read: async () => null,
         readDefaults: async () => ({ defaultMode: 'default' }),
         setDefaultMode: async mode => ({ defaultMode: mode }),
       },
@@ -56,7 +60,7 @@ try {
           if (state.fail) throw new Error('Sidecar save fixture failed');
           const { actions: selected, automatic, inherit, ...profile } = update;
           const prior = settings[harness];
-          settings = { ...settings, [harness]: { ...prior, [tier]: { ...(tier === 'guardrail' ? prior.guardrail ?? prior.smart : prior[tier]), ...profile }, ...(selected ? { assignments: Object.fromEntries(actions.map(action => [action, selected.includes(action) ? tier : tier === 'smart' ? 'quick' : 'smart'])) } : {}), ...(automatic ? { automatic } : {}) } };
+          settings = { ...settings, [harness]: { ...prior, [tier]: { ...(tier === 'guardrail' ? prior.guardrail ?? prior.smart : prior[tier]), ...profile }, ...(selected ? { assignments: Object.fromEntries(actions.map(action => [action, selected.includes(action) ? tier : tier === 'smart' ? 'quick' : 'smart'])) } : {}), ...(automatic ? { automatic: { ...prior.automatic, ...automatic } } : {}) } };
           if (inherit) delete settings[harness].guardrail;
           persist();
           const result = structuredClone(settings); emit({ type: 'settings-changed', sidecar: settings });
@@ -70,30 +74,34 @@ try {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const dialog = page.getByRole('dialog'), tab = dialog.getByRole('tab', { name: 'Sidecar agent', exact: true });
   await dialog.getByRole('tab', { name: 'General', exact: true }).focus(); await page.keyboard.press('End');
+  assert.equal(await dialog.getByRole('tab', { name: 'Data profile', exact: true }).getAttribute('aria-selected'), 'true');
+  await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
   assert.equal(await tab.getAttribute('aria-selected'), 'true');
   assert.equal(await tab.evaluate(node => node === document.activeElement), true);
   const smart = dialog.locator('[data-part="sidecar-smart"]'), quick = dialog.locator('[data-part="sidecar-quick"]'), guardrail = dialog.locator('[data-part="sidecar-guardrail"]');
-  const codexTab = dialog.getByRole('tab', { name: 'Codex', exact: true }), claudeTab = dialog.getByRole('tab', { name: 'Claude Code', exact: true });
+  const sidecarPanel = dialog.locator('#settings-sidecar'), approvalsPanel = dialog.locator('#settings-approvals');
+  const approvalsTab = dialog.locator('#settings-approvals-tab');
+  const codexTab = sidecarPanel.getByRole('tab', { name: 'Codex', exact: true }), claudeTab = sidecarPanel.getByRole('tab', { name: 'Claude Code', exact: true });
+  const guardrailCodexTab = approvalsPanel.getByRole('tab', { name: 'Codex', exact: true }), guardrailClaudeTab = approvalsPanel.getByRole('tab', { name: 'Claude Code', exact: true });
   const model = card => card.getByRole('button', { name: 'Model', exact: true });
   const effort = card => card.getByRole('button', { name: 'Thinking effort', exact: true });
   const chooseModel = async (card, name) => { await model(card).click(); await dialog.getByRole('option', { name, exact: true }).click(); await model(card).getByText(name, { exact: true }).waitFor(); };
   const chooseEffort = async (card, name) => { await effort(card).click(); await dialog.getByRole('option', { name, exact: true }).click(); await effort(card).getByText(name, { exact: true }).waitFor(); };
   const external = settings => page.evaluate(settings => window.sidecarTest.external(settings), settings);
   const configured = { codex: { smart: { model: 'Codex default', effort: 'high' }, quick: { model: 'Codex fast', effort: 'medium' } }, claude: { smart: { model: 'Claude default', effort: 'max' }, quick: { model: 'Claude quick', effort: 'medium' } } };
+  const defaultAutomatic = Object.fromEntries(['explanation', 'step-summary', 'conversation-title', 'commit-message', 'pr-description', 'branch-name'].map(action => [action, true]));
+  configured.codex.automatic = { ...defaultAutomatic }; configured.claude.automatic = { ...defaultAutomatic };
   await model(smart).getByText('Agent default', { exact: true }).waitFor(); await model(quick).getByText('Agent default', { exact: true }).waitFor();
   assert.equal(await codexTab.getAttribute('aria-selected'), 'true');
   assert.equal(await page.evaluate(() => window.sidecarTest.writes.length), 0);
   assert.equal(await dialog.locator('[data-part="sidecar-settings"] select').count(), 0);
   const functions = dialog.locator('[data-part="sidecar-functions"]');
   const functionRow = action => functions.locator(`[data-action="${action}"]`);
-  assert.equal(await functions.locator('.sidecar-function-list > li').first().getAttribute('data-part'), 'guardrail-function');
-  assert.equal(await functions.locator('[data-part="sidecar-guardrail"]').count(), 1, 'Guardrail is configured directly in Functions.');
-  assert.equal(await dialog.locator('.sidecar-profiles-grid [data-part="sidecar-guardrail"]').count(), 0);
-  assert.equal(await guardrail.getByRole('checkbox').count(), 0, 'Guardrail review is controlled by the conversation approval mode.');
-  await guardrail.getByText('Requests without a matching rule are reviewed in Smart approve mode', { exact: false }).waitFor();
+  assert.equal(await sidecarPanel.locator('[data-part="sidecar-guardrail"]').count(), 0, 'Guardrail is configured in the Approvals settings tab.');
   assert.equal(await functionRow('explanation').getByRole('button', { name: 'Smart model', exact: true }).getAttribute('aria-pressed'), 'true');
-  assert.equal(await functions.locator('[data-action]').count(), 6);
-  await guardrail.getByText('Currently follows the Smart model.', { exact: false }).waitFor();
+  assert.equal(await functions.locator('[data-action]').count(), 7);
+  assert.equal(await functionRow('branch-name').getByRole('button', { name: 'Simple model', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await functionRow('branch-name').getByRole('checkbox', { name: 'Automatic', exact: true }).isChecked(), true);
   await quick.getByText('Simple model', { exact: true }).waitFor();
   await model(smart).click();
   const menu = dialog.getByRole('listbox', { name: 'Model', exact: true }); await menu.waitFor();
@@ -185,6 +193,9 @@ try {
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('sidecar-fixture')).codex.assignments?.['step-summary'] === 'quick');
   await external(configured);
 
+  await approvalsTab.click();
+  assert.equal(await guardrail.getByRole('checkbox').count(), 0, 'Guardrail review is controlled by the conversation approval mode.');
+  await guardrail.getByText('Currently follows the Smart model.', { exact: false }).waitFor();
   await model(guardrail).getByText('Codex default', { exact: true }).waitFor();
   await model(guardrail).click();
   const guardrailMenu = dialog.getByRole('listbox', { name: 'Model', exact: true });
@@ -193,7 +204,7 @@ try {
   await guardrailMenu.getByRole('option', { name: 'Codex fast', exact: true }).click();
   await chooseEffort(guardrail, 'Medium');
   await guardrail.getByText('Uses its own model settings for approval reviews.', { exact: true }).waitFor();
-  assert.equal(await model(smart).innerText(), 'Codex default'); assert.equal(await effort(smart).innerText(), 'High');
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('sidecar-fixture')).codex.smart), configured.codex.smart);
   assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('sidecar-fixture')).codex.guardrail), { model: 'Codex fast', effort: 'medium' });
   await guardrail.getByRole('button', { name: 'Use agent default', exact: true }).click();
   await model(guardrail).getByText('Agent default', { exact: true }).waitFor();
@@ -203,11 +214,13 @@ try {
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('sidecar-fixture')).codex.guardrail), undefined);
   await chooseModel(guardrail, 'Codex fast'); await chooseEffort(guardrail, 'Medium');
   configured.codex.guardrail = { model: 'Codex fast', effort: 'medium' };
-  await claudeTab.click(); await model(guardrail).getByText('Claude default', { exact: true }).waitFor();
+  await guardrailClaudeTab.click(); await model(guardrail).getByText('Claude default', { exact: true }).waitFor();
   await chooseModel(guardrail, 'Claude quick'); await chooseEffort(guardrail, 'Low');
   configured.claude.guardrail = { model: 'Claude quick', effort: 'low' };
-  await codexTab.click(); await model(guardrail).getByText('Codex fast', { exact: true }).waitFor();
+  await guardrailCodexTab.click(); await model(guardrail).getByText('Codex fast', { exact: true }).waitFor();
   assert.equal(await effort(guardrail).innerText(), 'Medium');
+
+  await tab.click();
 
   await page.evaluate(() => { window.sidecarTest.delayWrite = true; });
   await chooseModel(smart, 'Codex fast');
@@ -226,38 +239,54 @@ try {
   await smart.locator('.sidecar-saving').waitFor({ state: 'hidden' });
   assert.equal(await model(smart).innerText(), 'Codex default', 'A late save response must not overwrite a newer external update.');
   assert.equal(await effort(smart).innerText(), 'Medium');
-  configured.codex.assignments = { 'explanation': 'smart', 'step-review': 'quick', 'step-summary': 'quick', 'conversation-title': 'quick', 'commit-message': 'quick', 'pr-description': 'quick' };
+  configured.codex.assignments = { 'explanation': 'smart', 'step-review': 'quick', 'step-summary': 'quick', 'conversation-title': 'quick', 'commit-message': 'quick', 'pr-description': 'quick', 'branch-name': 'quick' };
   await external(configured);
+
+  const branchAutomatic = functionRow('branch-name').getByRole('checkbox', { name: 'Automatic', exact: true });
+  await functionRow('branch-name').getByRole('button', { name: 'Smart model', exact: true }).click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('sidecar-fixture')).codex.assignments['branch-name'] === 'smart');
+  await branchAutomatic.uncheck();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('sidecar-fixture')).codex.automatic['branch-name'] === false);
+  assert.equal(await page.evaluate(() => window.sidecarTest.writes.at(-1).update.automatic['branch-name']), false, 'Disabling automatic branch names writes an explicit false value.');
+  await branchAutomatic.check();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('sidecar-fixture')).codex.automatic['branch-name'] === true);
+  await branchAutomatic.uncheck();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('sidecar-fixture')).codex.automatic['branch-name'] === false);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('sidecar-fixture')).codex.automatic['commit-message']), true, 'Disabling branch names preserves other automatic functions.');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('sidecar-fixture')).claude.automatic['branch-name']), true, 'Automatic branch names remain independent between providers.');
+  configured.codex.assignments['branch-name'] = 'smart'; configured.codex.automatic['branch-name'] = false;
 
   const conversation = harness => page.evaluate(harness => {
     window.sidecarTest.emit({ type: 'repository', repository: { path: `/sidecar-${harness}`, repositoryPath: '/sidecar', name: 'Sidecar fixture', branch: 'main', harness, head: '', ahead: 0, behind: 0, files: [], filePaths: [], branches: [], commits: [], steps: [] } });
     window.sidecarTest.emit({ type: 'conversation', history: null, scopeId: `draft:sidecar-${harness}` });
   }, harness);
   await conversation('claude'); await claudeTab.waitFor();
-  await page.waitForFunction(() => document.querySelector('#sidecar-agent-claude')?.getAttribute('aria-selected') === 'true');
+  await page.waitForFunction(() => document.querySelector('#settings-sidecar [role=tab][id$="-claude"]')?.getAttribute('aria-selected') === 'true');
   await model(smart).getByText('Claude default', { exact: true }).waitFor(); await model(quick).getByText('Claude quick', { exact: true }).waitFor();
   await codexTab.click(); await model(smart).getByText('Codex default', { exact: true }).waitFor();
-  await conversation('codex'); await page.waitForFunction(() => document.querySelector('[data-part="statusbar"]')?.textContent.includes('/sidecar-codex')); await page.waitForFunction(() => document.querySelector('#sidecar-agent-codex')?.getAttribute('aria-selected') === 'true');
-  await conversation('claude'); await page.waitForFunction(() => document.querySelector('[data-part="statusbar"]')?.textContent.includes('/sidecar-claude')); await page.waitForFunction(() => document.querySelector('#sidecar-agent-claude')?.getAttribute('aria-selected') === 'true');
+  await conversation('codex'); await page.waitForFunction(() => document.querySelector('[data-part="statusbar"]')?.textContent.includes('/sidecar-codex')); await page.waitForFunction(() => document.querySelector('#settings-sidecar [role=tab][id$="-codex"]')?.getAttribute('aria-selected') === 'true');
+  await conversation('claude'); await page.waitForFunction(() => document.querySelector('[data-part="statusbar"]')?.textContent.includes('/sidecar-claude')); await page.waitForFunction(() => document.querySelector('#settings-sidecar [role=tab][id$="-claude"]')?.getAttribute('aria-selected') === 'true');
   await model(smart).getByText('Claude default', { exact: true }).waitFor();
-  await tab.focus(); await page.keyboard.press('ArrowRight'); assert.equal(await dialog.getByRole('tab', { name: 'General', exact: true }).getAttribute('aria-selected'), 'true');
-  await page.keyboard.press('ArrowLeft'); await model(smart).getByText('Claude default', { exact: true }).waitFor();
+  await tab.focus(); await page.keyboard.press('Home'); assert.equal(await dialog.getByRole('tab', { name: 'General', exact: true }).getAttribute('aria-selected'), 'true');
+  await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight'); await model(smart).getByText('Claude default', { exact: true }).waitFor();
   await codexTab.focus(); await page.keyboard.press('End'); assert.equal(await claudeTab.getAttribute('aria-selected'), 'true');
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
   await page.reload(); await page.getByRole('button', { name: 'Settings', exact: true }).click(); await tab.click();
   await model(smart).getByText('Codex default', { exact: true }).waitFor(); await model(quick).getByText('Codex fast', { exact: true }).waitFor();
   assert.equal(await functionRow('explanation').getByRole('button', { name: 'Smart model', exact: true }).getAttribute('aria-pressed'), 'true');
-  await model(guardrail).getByText('Codex fast', { exact: true }).waitFor();
-  assert.equal(await effort(guardrail).innerText(), 'Medium');
+  assert.equal(await functionRow('branch-name').getByRole('button', { name: 'Smart model', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await branchAutomatic.isChecked(), false, 'Explicitly disabled automatic branch naming survives reload.');
   await claudeTab.click(); await model(smart).getByText('Claude default', { exact: true }).waitFor(); await model(quick).getByText('Claude quick', { exact: true }).waitFor();
-  await model(guardrail).getByText('Claude quick', { exact: true }).waitFor();
-  assert.equal(await effort(guardrail).innerText(), 'Low');
+  assert.equal(await branchAutomatic.isChecked(), true);
   assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('sidecar-fixture'))), configured);
   assert.deepEqual(await page.evaluate(() => window.sidecarTest.mainWrites), []);
   await mkdir('artifacts', { recursive: true }); await page.screenshot({ path: 'artifacts/sidecar-settings.png' });
-  await guardrail.scrollIntoViewIfNeeded(); await page.screenshot({ path: 'artifacts/guardrail-function-settings.png' });
-  await model(smart).click(); await page.screenshot({ path: 'artifacts/sidecar-model-menu.png' });
-  await page.keyboard.press('Escape');
+  await model(smart).click(); await page.screenshot({ path: 'artifacts/sidecar-model-menu.png' }); await page.keyboard.press('Escape');
+  await approvalsTab.click(); await guardrailCodexTab.click(); await model(guardrail).getByText('Codex fast', { exact: true }).waitFor();
+  assert.equal(await effort(guardrail).innerText(), 'Medium');
+  await guardrailClaudeTab.click(); await model(guardrail).getByText('Claude quick', { exact: true }).waitFor();
+  assert.equal(await effort(guardrail).innerText(), 'Low');
+  await guardrail.scrollIntoViewIfNeeded(); await page.screenshot({ path: 'artifacts/guardrail-settings.png' });
   await page.setViewportSize({ width: 980, height: 650 });
   await model(guardrail).click();
   const compactGuardrailMenu = dialog.getByRole('listbox', { name: 'Model', exact: true });
@@ -268,9 +297,9 @@ try {
   }), 'Guardrail models are visible in a compact window.');
   await page.keyboard.press('Escape');
   assert.equal(await model(guardrail).evaluate(node => node === document.activeElement), true);
-  await page.screenshot({ path: 'artifacts/guardrail-function-compact.png' });
+  await page.screenshot({ path: 'artifacts/guardrail-settings-compact.png' });
   assert.deepEqual(errors, []); assert.deepEqual(requests, []);
-  console.log(JSON.stringify({ ok: true, mockedOnly: true, withoutRepository: true, sixProfiles: true, guardrailFirstFunction: true, independentGuardrail: true, guardrailInheritance: true, explicitHarnessWrites: true, conversationHarnessFollow: true, independentMainAgent: true, providerDefaults: true, modelAndEffort: true, modalPortal: true, keyboardTabs: true, saveFailure: true, exclusiveAssignments: true, optimisticQueuedSaves: true, stableDialogDuringSave: true, externalUpdates: true, staleCatalogs: true, catalogRetry: true, persistedSettings: true }));
+  console.log(JSON.stringify({ ok: true, mockedOnly: true, withoutRepository: true, sixProfiles: true, guardrailApprovalSettings: true, branchNamingAssignment: true, automaticBranchNaming: true, independentGuardrail: true, guardrailInheritance: true, explicitHarnessWrites: true, conversationHarnessFollow: true, independentMainAgent: true, providerDefaults: true, modelAndEffort: true, modalPortal: true, keyboardTabs: true, saveFailure: true, exclusiveAssignments: true, optimisticQueuedSaves: true, stableDialogDuringSave: true, externalUpdates: true, staleCatalogs: true, catalogRetry: true, persistedSettings: true }));
 } catch (error) {
   await mkdir('artifacts', { recursive: true }); await page?.screenshot({ path: 'artifacts/smoke-sidecar-failure.png' });
   console.error(await page?.evaluate(() => ({ body: document.body.innerText.slice(0, 3500) })));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SidecarProfiles } from '../src/shared/ai-types';
-import { assignSidecarActions, resolveGuardrailProfile, SIDECAR_ACTIONS, sidecarTierFor } from '../src/shared/sidecar-settings';
+import { assignSidecarActions, AUTOMATIC_SIDECAR_ACTIONS, isSidecarAutomatic, resolveGuardrailProfile, SIDECAR_ACTIONS, sidecarTierFor } from '../src/shared/sidecar-settings';
 
 test('Guardrail inherits Smart until configured and explicit provider defaults remain independent', () => {
   const profiles: SidecarProfiles = { smart: { model: 'review-model', effort: 'high' }, quick: {} };
@@ -19,6 +19,16 @@ test('legacy settings route only explanations to Smart', () => {
   const profiles: SidecarProfiles = { smart: { model: 'review-model' }, quick: { model: 'simple-model' } };
   assert.equal(sidecarTierFor(profiles, 'explanation'), 'smart');
   for (const action of SIDECAR_ACTIONS.filter(action => action !== 'explanation')) assert.equal(sidecarTierFor(profiles, action), 'quick', action);
+});
+
+test('branch naming is an automatic Simple function with an independently configurable tier', () => {
+  const profiles: SidecarProfiles = { smart: {}, quick: {} };
+  assert.ok(AUTOMATIC_SIDECAR_ACTIONS.includes('branch-name'));
+  assert.equal(sidecarTierFor(profiles, 'branch-name'), 'quick');
+  profiles.assignments = assignSidecarActions(profiles, 'smart', ['branch-name']);
+  assert.equal(sidecarTierFor(profiles, 'branch-name'), 'smart');
+  assert.equal(isSidecarAutomatic({ 'branch-name': false }), true);
+  assert.equal(isSidecarAutomatic({ 'branch-name': 'false' }), false);
 });
 
 test('changing either tier moves actions exclusively and preserves the profile selections', () => {

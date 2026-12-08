@@ -2,7 +2,7 @@ import type { SidecarAction, SidecarAssignments, SidecarAutomatic, SidecarProfil
 
 export const SIDECAR_ACTIONS: readonly SidecarAction[] = [
   'explanation', 'step-review', 'step-summary',
-  'conversation-title', 'commit-message', 'pr-description',
+  'conversation-title', 'commit-message', 'pr-description', 'branch-name',
 ];
 
 /**

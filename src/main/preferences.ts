@@ -1,5 +1,5 @@
 import { mkdir, readFile, writeFile, rename, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { AgentSelection, HarnessId, InputSettings, ThemeSettings } from '../shared/types';
 import type { SidecarAction, SidecarAssignments, SidecarAutomatic, SidecarProfile, SidecarProfileKey, SidecarProfiles, SidecarSettings, SidecarTier } from '../shared/ai-types';
@@ -7,8 +7,8 @@ import { assignSidecarActions, AUTOMATIC_SIDECAR_ACTIONS, isSidecarActions, isSi
 import { isSidecarProfile } from './agent-settings';
 import { isLanguagePreference, type LanguagePreference } from '../shared/i18n';
 import { t } from './i18n';
-import { DEFAULT_DRAFT_SETTINGS, isDraftSettingsUpdate, loadDraftSettings, type DraftSettings } from '../shared/draft-settings';
-type Preferences = { recentPaths: string[]; theme: ThemeSettings; language: LanguagePreference; inputSettings: InputSettings; draftSettings: DraftSettings; agentSelection: AgentSelection; claudeSelection: AgentSelection; sidecarSettings: SidecarSettings; githubHosts: string[]; conversations: Record<string, string | null>; conversationDrafts: Record<string, string | null>; keychainConsent: boolean };
+import { DEFAULT_DRAFT_SETTINGS, isDraftSettingsUpdate, isProjectDraftSettingsUpdate, loadDraftSettings, loadProjectDraftSettings, type DraftSettings, type DraftSettingsState, type ProjectDraftSettingsUpdate } from '../shared/draft-settings';
+type Preferences = { recentPaths: string[]; theme: ThemeSettings; language: LanguagePreference; inputSettings: InputSettings; draftSettings: DraftSettings; projectDraftSettings: Record<string, Partial<DraftSettings>>; agentSelection: AgentSelection; claudeSelection: AgentSelection; sidecarSettings: SidecarSettings; githubHosts: string[]; conversations: Record<string, string | null>; conversationDrafts: Record<string, string | null>; keychainConsent: boolean };
 const defaultSidecars = (): SidecarSettings => ({ codex: { smart: {}, quick: {}, automatic: defaultSidecarAutomatic() }, claude: { smart: {}, quick: {}, automatic: defaultSidecarAutomatic() } });
 const copyProfile = ({ model, effort }: SidecarProfile): SidecarProfile => ({ ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) });
 const copyProfiles = (profiles: SidecarProfiles): SidecarProfiles => ({ smart: copyProfile(profiles.smart), quick: copyProfile(profiles.quick), ...(profiles.guardrail !== undefined ? { guardrail: copyProfile(profiles.guardrail) } : {}), ...(profiles.assignments ? { assignments: { ...profiles.assignments } } : {}), automatic: { ...defaultSidecarAutomatic(), ...profiles.automatic } });
@@ -60,6 +60,13 @@ function isInputSettings(value: unknown): value is InputSettings {
 function isConversationPath(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 4096 && !value.includes('\0');
 }
+function isProjectPath(value: unknown): value is string {
+  return isConversationPath(value) && isAbsolute(value);
+}
+function loadProjectDraftMap(value: unknown): Record<string, Partial<DraftSettings>> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([path]) => isProjectPath(path)).map(([path, settings]) => [path, loadProjectDraftSettings(settings)]));
+}
 function isConversationId(value: unknown): value is string | null {
   return value === null || (typeof value === 'string' && value.trim().length > 0 && value.length <= 256 && !value.includes('\0'));
 }
@@ -80,7 +87,7 @@ function loadTheme(value: unknown): ThemeSettings {
   };
 }
 export class PreferencesStore {
-  private data: Preferences = { recentPaths: [], theme: { mode: 'system', customCss: '' }, language: 'system', inputSettings: { sendShortcut: 'mod-enter' }, draftSettings: { ...DEFAULT_DRAFT_SETTINGS }, agentSelection: {}, claudeSelection: {}, sidecarSettings: defaultSidecars(), githubHosts: ['github.com'], conversations: {}, conversationDrafts: {}, keychainConsent: false };
+  private data: Preferences = { recentPaths: [], theme: { mode: 'system', customCss: '' }, language: 'system', inputSettings: { sendShortcut: 'mod-enter' }, draftSettings: { ...DEFAULT_DRAFT_SETTINGS }, projectDraftSettings: {}, agentSelection: {}, claudeSelection: {}, sidecarSettings: defaultSidecars(), githubHosts: ['github.com'], conversations: {}, conversationDrafts: {}, keychainConsent: false };
   private writes: Promise<void> = Promise.resolve();
   private lastWrite: Promise<void> = Promise.resolve();
   constructor(private directory: string) {}
@@ -95,6 +102,7 @@ export class PreferencesStore {
         language: isLanguagePreference(stored.language) ? stored.language : 'system',
         inputSettings: { sendShortcut: isInputSettings(stored.inputSettings) ? stored.inputSettings.sendShortcut : 'mod-enter' },
         draftSettings: loadDraftSettings(stored.draftSettings),
+        projectDraftSettings: loadProjectDraftMap(stored.projectDraftSettings),
         agentSelection: loadAgentSelection(stored.agentSelection),
         claudeSelection: loadAgentSelection(stored.claudeSelection),
         sidecarSettings: loadSidecars(stored.sidecarSettings),
@@ -114,6 +122,19 @@ export class PreferencesStore {
     if (!isDraftSettingsUpdate(update)) throw new Error('Provide non-empty draft prompts of at most 12,000 characters, without null bytes.');
     await this.save(undefined, { ...update }); return this.draftSettings;
   }
+  getDraftSettingsState(repositoryPath?: string): DraftSettingsState {
+    if (repositoryPath !== undefined && !isProjectPath(repositoryPath)) throw new Error('Choose a valid project for its writing prompts.');
+    const global = this.draftSettings;
+    const project = repositoryPath ? { ...this.data.projectDraftSettings[repositoryPath] } : {};
+    return { global, project, effective: { ...global, ...project }, ...(repositoryPath ? { repositoryPath } : {}) };
+  }
+  getDraftSettings(repositoryPath?: string): DraftSettings { return this.getDraftSettingsState(repositoryPath).effective; }
+  async setProjectDraftSettings(repositoryPath: string, update: ProjectDraftSettingsUpdate): Promise<DraftSettingsState> {
+    if (!isProjectPath(repositoryPath)) throw new Error('Choose a valid project for its writing prompts.');
+    if (!isProjectDraftSettingsUpdate(update)) throw new Error('Provide valid project prompts, or null to inherit a global prompt.');
+    await this.save(undefined, undefined, { repositoryPath, update: { ...update } });
+    return this.getDraftSettingsState(repositoryPath);
+  }
   get agentSelection(): AgentSelection { return { ...this.data.agentSelection }; }
   getAgentSelection(harness: HarnessId = 'codex'): AgentSelection { return { ...(harness === 'claude' ? this.data.claudeSelection : this.data.agentSelection) }; }
   get sidecarSettings(): SidecarSettings {
@@ -123,23 +144,25 @@ export class PreferencesStore {
     };
   }
   getSidecarSettings(): SidecarSettings { return this.sidecarSettings; }
-  async setSidecarProfile(harness: HarnessId, tier: SidecarProfileKey, profile: SidecarProfile, actions?: SidecarAction[]): Promise<SidecarSettings> {
+  async setSidecarProfile(harness: HarnessId, tier: SidecarProfileKey, profile: SidecarProfile, actions?: SidecarAction[], automatic?: SidecarAutomatic): Promise<SidecarSettings> {
     if (!['codex', 'claude'].includes(harness) || !['smart', 'quick', 'guardrail'].includes(tier) || !isSidecarProfile(profile)) throw new Error('Invalid sidecar profile.');
     if (actions !== undefined && (tier === 'guardrail' || !isSidecarActions(actions))) throw new Error('Invalid sidecar action assignment.');
-    await this.save({ harness, tier, profile: copyProfile(profile), ...(actions === undefined ? {} : { actions: [...actions] }) }); return this.sidecarSettings;
+    if (automatic !== undefined && (tier === 'guardrail' || !isSidecarAutomatic(automatic))) throw new Error('Invalid sidecar automatic settings.');
+    await this.save({ harness, tier, profile: copyProfile(profile), ...(actions === undefined ? {} : { actions: [...actions] }), ...(automatic === undefined ? {} : { automatic: { ...automatic } }) }); return this.sidecarSettings;
   }
   async resetGuardrailProfile(harness: HarnessId): Promise<SidecarSettings> {
     if (!['codex', 'claude'].includes(harness)) throw new Error('Invalid sidecar harness.');
     await this.save({ harness, resetGuardrail: true }); return this.sidecarSettings;
   }
-  async setSidecarActions(harness: HarnessId, tier: SidecarTier, actions: SidecarAction[]): Promise<SidecarSettings> {
+  async setSidecarActions(harness: HarnessId, tier: SidecarTier, actions: SidecarAction[], automatic?: SidecarAutomatic): Promise<SidecarSettings> {
     if (!['codex', 'claude'].includes(harness) || !['smart', 'quick'].includes(tier) || !isSidecarActions(actions)) throw new Error('Invalid sidecar action assignment.');
-    await this.save({ harness, tier, actions: [...actions] }); return this.sidecarSettings;
+    if (automatic !== undefined && !isSidecarAutomatic(automatic)) throw new Error('Invalid sidecar automatic settings.');
+    await this.save({ harness, tier, actions: [...actions], ...(automatic === undefined ? {} : { automatic: { ...automatic } }) }); return this.sidecarSettings;
   }
   async setSidecarAutomatic(harness: HarnessId, automatic: SidecarAutomatic): Promise<SidecarSettings> {
     if (!['codex', 'claude'].includes(harness) || !isSidecarAutomatic(automatic)) throw new Error('Invalid sidecar automatic settings.');
     // Merge onto the current flags so a partial update never silently re-enables an action.
-    await this.save({ harness, automatic: normalizeAutomatic({ ...this.data.sidecarSettings[harness].automatic, ...automatic }) }); return this.sidecarSettings;
+    await this.save({ harness, automatic: { ...automatic } }); return this.sidecarSettings;
   }
   get githubHosts(): string[] { return [...this.data.githubHosts]; }
   async addGitHubHost(host: string): Promise<string[]> {
@@ -188,7 +211,7 @@ export class PreferencesStore {
   async setKeychainConsent(): Promise<void> { this.data.keychainConsent = true; await this.save(); }
   async recent(path: string) { this.data.recentPaths = [path, ...this.data.recentPaths.filter(p => p !== path)].slice(0, 12); await this.save(); }
   async setTheme(theme: ThemeSettings) { if (!['system', 'light', 'dark'].includes(theme.mode) || typeof theme.customCss !== 'string' || theme.customCss.length > 256000) throw new Error(t('system.invalidTheme')); this.data.theme = { mode: theme.mode, customCss: theme.customCss, customCssPath: theme.customCssPath }; await this.save(); return this.data.theme; }
-  private save(sidecarUpdate?: { harness: HarnessId; tier?: SidecarProfileKey; profile?: SidecarProfile; actions?: SidecarAction[]; automatic?: SidecarAutomatic; resetGuardrail?: boolean }, draftUpdate?: Partial<DraftSettings>): Promise<void> {
+  private save(sidecarUpdate?: { harness: HarnessId; tier?: SidecarProfileKey; profile?: SidecarProfile; actions?: SidecarAction[]; automatic?: SidecarAutomatic; resetGuardrail?: boolean }, draftUpdate?: Partial<DraftSettings>, projectDraftUpdate?: { repositoryPath: string; update: ProjectDraftSettingsUpdate }): Promise<void> {
     const snapshot = structuredClone(this.data);
     const write = this.writes.then(async () => {
       // Resolve sidecars inside the global write queue so unrelated saves cannot restore an older profile.
@@ -198,10 +221,20 @@ export class PreferencesStore {
         if (sidecarUpdate.profile && sidecarUpdate.tier) profiles[sidecarUpdate.tier] = sidecarUpdate.profile;
         if (sidecarUpdate.actions !== undefined && sidecarUpdate.tier && sidecarUpdate.tier !== 'guardrail') profiles.assignments = assignSidecarActions(profiles, sidecarUpdate.tier, sidecarUpdate.actions);
         if (sidecarUpdate.resetGuardrail) delete profiles.guardrail;
-        if (sidecarUpdate.automatic !== undefined) profiles.automatic = { ...sidecarUpdate.automatic };
+        if (sidecarUpdate.automatic !== undefined) profiles.automatic = normalizeAutomatic({ ...profiles.automatic, ...sidecarUpdate.automatic });
       }
       const draftSettings = { ...this.data.draftSettings, ...draftUpdate };
-      const content = JSON.stringify({ ...snapshot, sidecarSettings, draftSettings }, null, 2);
+      const projectDraftSettings = structuredClone(this.data.projectDraftSettings);
+      if (projectDraftUpdate) {
+        const { repositoryPath, update } = projectDraftUpdate;
+        const overrides = { ...projectDraftSettings[repositoryPath] };
+        for (const [key, prompt] of Object.entries(update) as [keyof DraftSettings, string | null][]) {
+          if (prompt === null) delete overrides[key]; else overrides[key] = prompt;
+        }
+        if (Object.keys(overrides).length) projectDraftSettings[repositoryPath] = overrides;
+        else delete projectDraftSettings[repositoryPath];
+      }
+      const content = JSON.stringify({ ...snapshot, sidecarSettings, draftSettings, projectDraftSettings }, null, 2);
       await mkdir(this.directory, { recursive: true });
       const path = join(this.directory, 'preferences.json'), temporary = `${path}.${randomUUID()}.tmp`;
       try {
@@ -210,6 +243,7 @@ export class PreferencesStore {
       catch (error) { await rm(temporary, { force: true }).catch(() => undefined); throw error; }
       if (sidecarUpdate) this.data.sidecarSettings = sidecarSettings;
       if (draftUpdate) this.data.draftSettings = draftSettings;
+      if (projectDraftUpdate) this.data.projectDraftSettings = projectDraftSettings;
     });
     this.lastWrite = write;
     this.writes = write.catch(() => undefined); return write;
