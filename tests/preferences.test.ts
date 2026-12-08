@@ -45,6 +45,7 @@ test('draft prompts migrate old preferences, normalize invalid fields, and prese
   await store.load();
   assert.equal(store.draftSettings.commitPrompt, 'Use Chinese.\nKeep it concise.');
   assert.equal(store.draftSettings.prPrompt, DEFAULT_DRAFT_SETTINGS.prPrompt);
+  assert.equal(store.draftSettings.explanationPrompt, DEFAULT_DRAFT_SETTINGS.explanationPrompt);
   await Promise.all([
     store.setDraftSettings({ commitPrompt: 'Write the commit message in Chinese.' }),
     store.setDraftSettings({ prPrompt: 'Write the PR in German.' }),
@@ -89,6 +90,7 @@ test('project prompts override individual fields, inherit live global changes, a
   ]);
   const reloaded = new PreferencesStore(directory); await reloaded.load();
   assert.deepEqual(reloaded.getDraftSettings(first), {
+    ...DEFAULT_DRAFT_SETTINGS,
     commitPrompt: 'Use the first project convention.', prPrompt: 'Use the global PR template.', branchPrompt: 'Use feature/ followed by the issue number.',
   });
   assert.equal(reloaded.getDraftSettings(second).prPrompt, 'Use the second project PR template.');
@@ -107,6 +109,26 @@ test('project prompts override individual fields, inherit live global changes, a
   const final = new PreferencesStore(directory); await final.load();
   assert.deepEqual(final.getDraftSettingsState(first).project, {});
   assert.deepEqual(final.getDraftSettings(first), final.draftSettings);
+});
+
+test('explanation prompts persist project overrides and resume following global settings', async t => {
+  const { directory, store } = await fixture(t);
+  const project = '/workspace/project';
+  await store.setDraftSettings({ explanationPrompt: 'Describe each method and its purpose.' });
+  await store.setProjectDraftSettings(project, { explanationPrompt: 'Explain concurrency and cancellation in detail.' });
+  const reloaded = new PreferencesStore(directory); await reloaded.load();
+  assert.equal(reloaded.getDraftSettings(project).explanationPrompt, 'Explain concurrency and cancellation in detail.');
+  assert.equal(reloaded.getDraftSettings('/workspace/other').explanationPrompt, 'Describe each method and its purpose.');
+  await reloaded.setDraftSettings({ explanationPrompt: 'Use concise explanations.' });
+  assert.equal(reloaded.getDraftSettings(project).explanationPrompt, 'Explain concurrency and cancellation in detail.');
+  for (const explanationPrompt of ['', ' ', 'bad\0text', 'x'.repeat(12_001)]) {
+    await assert.rejects(reloaded.setDraftSettings({ explanationPrompt }));
+    await assert.rejects(reloaded.setProjectDraftSettings(project, { explanationPrompt }));
+  }
+  await reloaded.setProjectDraftSettings(project, { explanationPrompt: null });
+  const final = new PreferencesStore(directory); await final.load();
+  assert.equal(final.getDraftSettings(project).explanationPrompt, 'Use concise explanations.');
+  assert.deepEqual(final.getDraftSettingsState(project).project, {});
 });
 
 test('invalid project settings and failed writes leave saved overrides unchanged', async t => {

@@ -11,6 +11,7 @@ const strings = (description: string) => ({ type: 'array', items: { type: 'strin
 const choice = (...values: string[]) => ({ type: 'string', enum: values });
 const flag = { type: 'boolean' };
 const draftPromptProperties = {
+  explanationPrompt: { type: 'string', minLength: 1, maxLength: 12000, description: 'Code and diff explanation language, style, and detail instructions.' },
   commitPrompt: { type: 'string', minLength: 1, maxLength: 12000, description: 'Commit message language and style instructions.' },
   prPrompt: { type: 'string', minLength: 1, maxLength: 12000, description: 'Pull request title and body language and style instructions.' },
   branchPrompt: { type: 'string', minLength: 1, maxLength: 12000, description: 'Branch naming instructions.' },

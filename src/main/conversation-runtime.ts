@@ -228,7 +228,7 @@ export class ConversationRuntime {
         // History is read before this turn's request is added, so an empty discussion means the first turn.
         firstTurn: !history.messages.some(message => message.role === 'user' || message.role === 'assistant'),
         ...(input.source ? { remoteSource: input.source } : {}),
-        ...(automaticExplanation ? { explanationTurnId: turnId } : {}), npmInstructions, conflicts,
+        ...(automaticExplanation ? { explanationTurnId: turnId, explanationPrompt: this.deps.preferences.getDraftSettings(context.repositoryPath).explanationPrompt } : {}), npmInstructions, conflicts,
       });
       const result = this.stopRequested ? { outcome: 'interrupted' as const, error: undefined } : await this.currentHarness().run(cwd, prompt, { ...this.conversations.runOptions(), model: input.model || undefined, effort: input.effort || undefined, locale: getLocale() });
       const gate = this.mainTurnSources.get(turnId);

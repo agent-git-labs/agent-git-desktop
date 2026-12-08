@@ -6,53 +6,73 @@ import './DraftSettingsPanel.css';
 
 const copy = {
   en: {
-    help: 'Set the language and style for commit messages, PR drafts, and branch names. Codex and Claude Code share these prompts. Changes are saved when you leave a field and apply to the next request.',
-    commitPrompt: 'Commit message prompt', prPrompt: 'PR title and description prompt', branchPrompt: 'Branch name prompt', reset: 'Restore default',
+    help: 'Set the language and style for explanations, commit messages, PR drafts, and branch names. Codex and Claude Code share these prompts. Changes are saved when you leave a field and apply to the next request.',
+    resetHelp: 'Restore the Global prompt to its built-in default.', inheritHelp: 'Remove the Project prompt override and follow Global.',
+    scopeHelp: 'Scope applies to prompts. Model tiers and automatic execution are global settings for the selected agent.',
     global: 'Global', project: 'Project', scope: 'Prompt scope', globalHelp: 'Global prompts apply to every project unless a project overrides them.', projectHelp: 'Project prompts override Global for this project only. Fields without an override follow Global automatically.',
-    inherit: 'Use Global', inherited: 'Following Global', overridden: 'Project override',
+    inherited: 'Following Global', overridden: 'Project override',
     loading: 'Loading writing prompts…', saving: 'Saving…', saved: 'Saved', retry: 'Retry',
     invalid: 'Enter a prompt of at most 12,000 characters without null bytes.',
   },
   'zh-CN': {
-    help: '设置 commit message、PR 草稿和分支名称的语言与风格。Codex 和 Claude Code 共用。离开输入框时自动保存，对下一次生成生效。',
-    commitPrompt: 'Commit message 提示词', prPrompt: 'PR 标题与描述提示词', branchPrompt: '分支命名提示词', reset: '恢复默认',
+    help: '设置解释、提交信息、PR 草稿和分支名称的语言与风格。Codex 和 Claude Code 共用。离开输入框时自动保存，对下一次生成生效。',
+    resetHelp: 'Global 提示词恢复为内置默认值。', inheritHelp: '取消 Project 提示词覆盖，重新跟随 Global。',
+    scopeHelp: '范围仅用于提示词；模型档位和自动执行开关按 Agent 全局保存。',
     global: 'Global', project: 'Project', scope: '提示词范围', globalHelp: 'Global 提示词适用于所有项目；项目可单独覆盖。', projectHelp: 'Project 提示词仅覆盖当前项目。未覆盖的字段会自动跟随 Global。',
-    inherit: '使用 Global', inherited: '跟随 Global', overridden: '项目覆盖',
+    inherited: '跟随 Global', overridden: '项目覆盖',
     loading: '正在读取提示词…', saving: '正在保存…', saved: '已保存', retry: '重试',
     invalid: '请输入不超过 12,000 个字符的提示词，且不包含空字符。',
   },
   de: {
-    help: 'Lege Sprache und Stil für Commit-Nachrichten, PR-Entwürfe und Branch-Namen fest. Codex und Claude Code verwenden dieselben Anweisungen. Änderungen werden beim Verlassen des Feldes gespeichert und gelten für die nächste Anfrage.',
-    commitPrompt: 'Anweisung für Commit-Nachrichten', prPrompt: 'Anweisung für PR-Titel und -Beschreibungen', branchPrompt: 'Anweisung für Branch-Namen', reset: 'Standard wiederherstellen',
+    help: 'Lege Sprache und Stil für Erklärungen, Commit-Nachrichten, PR-Entwürfe und Branch-Namen fest. Codex und Claude Code verwenden dieselben Anweisungen. Änderungen werden beim Verlassen des Feldes gespeichert und gelten für die nächste Anfrage.',
+    resetHelp: 'Die globale Anweisung auf den integrierten Standard zurücksetzen.', inheritHelp: 'Die Projektanweisung entfernen und wieder Global folgen.',
+    scopeHelp: 'Der Geltungsbereich betrifft Anweisungen. Modellstufen und automatische Ausführung gelten global für den gewählten Agent.',
     global: 'Global', project: 'Projekt', scope: 'Geltungsbereich', globalHelp: 'Globale Anweisungen gelten für alle Projekte, sofern ein Projekt sie nicht überschreibt.', projectHelp: 'Projektanweisungen überschreiben die globalen Werte nur für dieses Projekt. Nicht überschriebene Felder folgen automatisch den globalen Werten.',
-    inherit: 'Global verwenden', inherited: 'Folgt Global', overridden: 'Projektwert',
+    inherited: 'Folgt Global', overridden: 'Projektwert',
     loading: 'Schreibanweisungen werden geladen…', saving: 'Wird gespeichert…', saved: 'Gespeichert', retry: 'Erneut versuchen',
     invalid: 'Gib eine Anweisung mit höchstens 12.000 Zeichen ohne Nullzeichen ein.',
   },
 };
 type Field = keyof DraftSettings;
 type Scope = 'global' | 'project';
-const fields: Field[] = ['commitPrompt', 'prPrompt', 'branchPrompt'];
-type RenderPromptFields = (renderPrompt: (field: Field) => ReactNode) => ReactNode;
+const fields = Object.keys(DEFAULT_DRAFT_SETTINGS) as Field[];
+export interface PromptControls { reset: () => Promise<boolean>; resetHelp: string; saving: boolean; editor: ReactNode }
+type RenderPromptFields = (renderPrompt: (field: Field) => PromptControls | null) => ReactNode;
 
 export function DraftSettingsPanel({ repositoryPath, children }: { repositoryPath?: string; children: RenderPromptFields }) {
+  return <DraftPromptFields key={repositoryPath ?? ''} repositoryPath={repositoryPath}>{children}</DraftPromptFields>;
+}
+
+function DraftPromptFields({ repositoryPath, children }: { repositoryPath?: string; children: RenderPromptFields }) {
   const { locale } = useI18n(), labels = copy[locale];
-  const [scope, setScope] = useState<Scope>('global');
-  const activeScope = repositoryPath ? scope : 'global';
+  const [scopes, setScopes] = useState<Partial<Record<Field, Scope>>>({});
+  const global = useDraftScopeFields('global', repositoryPath), project = useDraftScopeFields('project', repositoryPath);
   return <section className="draft-settings" data-part="draft-settings" aria-label={labels.scope}>
-    <div className="draft-settings-toolbar">
-      <span className="field-label">{labels.scope}</span>
-      <div className="segmented small draft-settings-scope" role="group" aria-label={labels.scope}>
-        {(['global', 'project'] as const).map(value => <button key={value} type="button" className={activeScope === value ? 'chosen' : ''} aria-pressed={activeScope === value} disabled={value === 'project' && !repositoryPath} onClick={() => setScope(value)}>{labels[value]}</button>)}
-      </div>
-    </div>
-    <p className="subtle">{activeScope === 'global' ? labels.globalHelp : labels.projectHelp}</p>
-    <DraftScopeFields key={`${activeScope}:${repositoryPath ?? ''}`} scope={activeScope} repositoryPath={repositoryPath}>{children}</DraftScopeFields>
-    <p className="subtle draft-settings-help">{labels.help}</p>
+    {global.status}
+    {Object.values(scopes).includes('project') && project.status}
+    {children(key => {
+      const scope = repositoryPath ? scopes[key] ?? 'global' : 'global';
+      const controls = (scope === 'global' ? global : project).renderPrompt(key);
+      return { reset: controls?.reset ?? (() => Promise.resolve(false)), resetHelp: scope === 'global' ? labels.resetHelp : labels.inheritHelp, saving: !controls || controls.saving, editor: <div className="draft-settings-field" data-prompt-scope={scope}>
+        <div className="draft-settings-editor">
+          <div className="draft-settings-editor-toolbar">
+            <div className="segmented small draft-settings-scope" role="group" aria-label={labels.scope}>
+              {(['global', 'project'] as const).map(value => <button key={value} type="button" className={scope === value ? 'chosen' : ''} aria-pressed={scope === value} disabled={value === 'project' && !repositoryPath} title={value === 'global' ? labels.globalHelp : labels.projectHelp} onMouseDown={event => event.preventDefault()} onClick={() => {
+                if (scope === value) return;
+                void controls?.save(); setScopes(previous => ({ ...previous, [key]: value }));
+              }}>{labels[value]}</button>)}
+            </div>
+          </div>
+          {controls?.editor}
+        </div>
+        {controls?.status}
+      </div> };
+    })}
+    <p className="subtle draft-settings-help">{labels.help} {labels.scopeHelp}</p>
   </section>;
 }
 
-function DraftScopeFields({ scope, repositoryPath, children }: { scope: Scope; repositoryPath?: string; children: RenderPromptFields }) {
+function useDraftScopeFields(scope: Scope, repositoryPath?: string) {
   const { locale } = useI18n(), labels = copy[locale];
   const [settings, setSettings] = useState<DraftSettings>();
   const [overrides, setOverrides] = useState<Partial<DraftSettings>>({});
@@ -66,6 +86,7 @@ function DraftScopeFields({ scope, repositoryPath, children }: { scope: Scope; r
   const latestProject = useRef<Partial<DraftSettings> | undefined>(undefined);
   const dirty = useRef(new Set<Field>());
   const pending = useRef(new Set<Field>());
+  const failedInheritance = useRef(new Set<Field>());
   const alive = useRef(false);
   const apply = (next: DraftSettingsState) => {
     confirmed.current = next;
@@ -106,13 +127,15 @@ function DraftScopeFields({ scope, repositoryPath, children }: { scope: Scope; r
   const edit = (key: Field, value: string) => {
     if (!draft.current) return;
     dirty.current.add(key);
+    failedInheritance.current.delete(key);
     draft.current = { ...draft.current, [key]: value }; setSettings(draft.current);
     setErrors(previous => ({ ...previous, [key]: undefined }));
   };
   const save = async (key: Field, inherit = false) => {
-    if (!draft.current || (!inherit && !dirty.current.has(key)) || pending.current.has(key)) return;
+    if (!draft.current || pending.current.has(key)) return false;
+    if (!inherit && !dirty.current.has(key)) return true;
     const value = inherit ? null : draft.current[key];
-    if (value !== null && !isDraftPrompt(value)) { setErrors(previous => ({ ...previous, [key]: labels.invalid })); return; }
+    if (value !== null && !isDraftPrompt(value)) { setErrors(previous => ({ ...previous, [key]: labels.invalid })); return false; }
     pending.current.add(key); setSaving(previous => ({ ...previous, [key]: true }));
     const atVersion = version.current;
     try {
@@ -123,6 +146,7 @@ function DraftScopeFields({ scope, repositoryPath, children }: { scope: Scope; r
           return { global, project, effective: { ...global, ...project }, repositoryPath };
         });
       const next = await trackSettingsWrite(write);
+      failedInheritance.current.delete(key);
       if (alive.current && (inherit || draft.current?.[key] === value)) {
         dirty.current.delete(key); setErrors(previous => ({ ...previous, [key]: undefined }));
         if (atVersion === version.current) apply(next);
@@ -131,26 +155,31 @@ function DraftScopeFields({ scope, repositoryPath, children }: { scope: Scope; r
           apply({ ...next, global, project, effective: { ...global, ...project } });
         }
       }
+      return true;
     } catch (cause) {
+      if (inherit) failedInheritance.current.add(key);
       if (alive.current) setErrors(previous => ({ ...previous, [key]: String(cause) }));
+      return false;
     } finally {
       pending.current.delete(key);
       if (alive.current) setSaving(previous => ({ ...previous, [key]: false }));
     }
   };
-  return <div data-prompt-scope={scope}>
-    {!settings && !errors.load && <p role="status">{labels.loading}</p>}
-    {errors.load && <p role="alert">{errors.load} <button className="text-button" onClick={() => setReload(value => value + 1)}>{labels.retry}</button></p>}
-    {children(key => settings && <div className="draft-settings-field" key={key}>
-      <div className="draft-settings-heading">
-        <label className="field-label" htmlFor={`draft-${key}`}>{labels[key]}</label>
-        <button type="button" className="text-button" disabled={saving[key] || (scope === 'project' && !Object.hasOwn(overrides, key) && !dirty.current.has(key))} onMouseDown={event => event.preventDefault()} onClick={() => {
-          if (scope === 'project') void save(key, true);
-          else { edit(key, DEFAULT_DRAFT_SETTINGS[key]); void save(key); }
-        }}>{scope === 'project' ? labels.inherit : labels.reset}</button>
-      </div>
-      <textarea id={`draft-${key}`} className="form-textarea" rows={4} maxLength={MAX_DRAFT_PROMPT} value={settings[key]} disabled={saving[key]} aria-invalid={!!errors[key]} aria-describedby={`draft-${key}-status`} onChange={event => edit(key, event.target.value)} onBlur={() => void save(key)} />
-      <p id={`draft-${key}-status`} className="subtle" role={errors[key] ? 'alert' : 'status'}>{errors[key] || (saving[key] ? labels.saving : dirty.current.has(key) ? '' : scope === 'project' ? Object.hasOwn(overrides, key) ? labels.overridden : labels.inherited : labels.saved)}{errors[key] && <button className="text-button" onClick={() => void save(key)}>{labels.retry}</button>}</p>
-    </div>)}
-  </div>;
+  return {
+    status: <>
+      {!settings && !errors.load && <p role="status">{labels.loading}</p>}
+      {errors.load && <p role="alert">{errors.load} <button className="text-button" onClick={() => setReload(value => value + 1)}>{labels.retry}</button></p>}
+    </>,
+    renderPrompt: (key: Field) => settings ? {
+      save: () => save(key),
+      reset: () => {
+        if (pending.current.has(key)) return Promise.resolve(false);
+        if (scope === 'project') return save(key, true);
+        edit(key, DEFAULT_DRAFT_SETTINGS[key]); return save(key);
+      },
+      saving: !!saving[key],
+      editor: <textarea id={`draft-${key}`} className="form-textarea" rows={4} maxLength={MAX_DRAFT_PROMPT} value={settings[key]} disabled={saving[key]} aria-invalid={!!errors[key]} aria-describedby={`draft-${key}-status`} onChange={event => edit(key, event.target.value)} onBlur={() => void save(key)} />,
+      status: <p id={`draft-${key}-status`} className="subtle" role={errors[key] ? 'alert' : 'status'}>{errors[key] || (saving[key] ? labels.saving : dirty.current.has(key) ? '' : scope === 'project' ? Object.hasOwn(overrides, key) ? labels.overridden : labels.inherited : labels.saved)}{errors[key] && <button className="text-button" onClick={() => void save(key, failedInheritance.current.has(key))}>{labels.retry}</button>}</p>,
+    } : null,
+  };
 }

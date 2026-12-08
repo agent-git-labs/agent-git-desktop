@@ -1,9 +1,9 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import './HelpIconButton.css';
 
-export function HelpIconButton({ label, help, disabled, busy, onClick, children, part, className = '', 'aria-haspopup': ariaHasPopup, 'aria-pressed': ariaPressed }: {
-  part?: string; className?: string; label: string; help: string; disabled?: boolean; busy?: boolean; onClick: () => void; children: ReactNode; 'aria-haspopup'?: 'dialog'; 'aria-pressed'?: boolean;
+export function HelpIconButton({ label, help, disabled, busy, onClick, onMouseDown, children, part, className = '', 'aria-haspopup': ariaHasPopup, 'aria-pressed': ariaPressed }: {
+  part?: string; className?: string; label: string; help: string; disabled?: boolean; busy?: boolean; onClick: () => void; onMouseDown?: MouseEventHandler<HTMLButtonElement>; children: ReactNode; 'aria-haspopup'?: 'dialog'; 'aria-pressed'?: boolean;
 }) {
   const id = useId();
   const anchor = useRef<HTMLSpanElement>(null), tooltip = useRef<HTMLDivElement>(null);
@@ -21,8 +21,11 @@ export function HelpIconButton({ label, help, disabled, busy, onClick, children,
     const place = () => {
       if (!anchor.current || !tooltip.current) return;
       const bounds = anchor.current.getBoundingClientRect(), panel = tooltip.current.getBoundingClientRect();
+      const dialog = anchor.current.closest('dialog[open]')?.getBoundingClientRect();
+      const left = Math.max(8, (dialog?.left ?? 0) + 8), right = Math.min(window.innerWidth - 8, (dialog?.right ?? window.innerWidth) - 8);
+      const top = Math.max(8, (dialog?.top ?? 0) + 8), bottom = Math.min(window.innerHeight - 8, (dialog?.bottom ?? window.innerHeight) - 8);
       const above = bounds.top - panel.height - 6;
-      setPosition({ left: Math.max(8, Math.min(bounds.left + bounds.width / 2 - panel.width / 2, window.innerWidth - panel.width - 8)), top: Math.max(8, Math.min(above >= 8 ? above : bounds.bottom + 6, window.innerHeight - panel.height - 8)) });
+      setPosition({ left: Math.max(left, Math.min(bounds.left + bounds.width / 2 - panel.width / 2, right - panel.width)), top: Math.max(top, Math.min(above >= top ? above : bounds.bottom + 6, bottom - panel.height)) });
     };
     place();
     window.addEventListener('resize', place);
@@ -37,7 +40,7 @@ export function HelpIconButton({ label, help, disabled, busy, onClick, children,
   }, [open]);
   return <>
     <span ref={anchor} className="help-icon-trigger" data-part={part} tabIndex={unavailable ? 0 : undefined} aria-label={unavailable ? label : undefined} aria-describedby={unavailable && open ? id : undefined} onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}>
-      <button type="button" className={`icon-button ${className}`} aria-label={label} aria-describedby={open ? id : undefined} aria-haspopup={ariaHasPopup} aria-pressed={ariaPressed} aria-busy={busy || undefined} disabled={unavailable} onClick={() => { close(); onClick(); }}>
+      <button type="button" className={`icon-button ${className}`} aria-label={label} aria-describedby={open ? id : undefined} aria-haspopup={ariaHasPopup} aria-pressed={ariaPressed} aria-busy={busy || undefined} disabled={unavailable} onMouseDown={onMouseDown} onClick={() => { close(); onClick(); }}>
         {children}
       </button>
     </span>

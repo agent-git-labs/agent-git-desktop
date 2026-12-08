@@ -108,7 +108,15 @@ try {
       },
       // Startup reads automatic draft settings; the fixture exposes them so the App can mount
       // and so the auto-generate-on-open behavior can be exercised.
-      sidecar: { read: async () => ({ codex: { smart: {}, quick: {}, automatic: window.aiDraftTest.automatic }, claude: { smart: {}, quick: {} } }) },
+      sidecar: {
+        read: async () => ({ codex: { smart: {}, quick: {}, automatic: window.aiDraftTest.automatic }, claude: { smart: {}, quick: {} } }),
+        write: async (harness, tier, update) => {
+          if (update.automatic) window.aiDraftTest.automatic = update.automatic;
+          const sidecar = await window.desktop.sidecar.read();
+          if (update.actions) sidecar[harness].assignments = Object.fromEntries(['explanation', 'step-review', 'step-summary', 'conversation-title', 'commit-message', 'pr-description', 'branch-name'].map(action => [action, update.actions.includes(action) ? tier : tier === 'smart' ? 'quick' : 'smart']));
+          emit({ type: 'settings-changed', sidecar }); return sidecar;
+        },
+      },
     };
   }, DEFAULT_DRAFT_SETTINGS);
 
@@ -274,8 +282,8 @@ try {
   await page.locator('[data-part="settings-open"]').click();
   await dialog.getByRole('tab', { name: 'Sidecar agent', exact: true }).click();
   const writing = dialog.locator('[data-part="draft-settings"]');
-  const commitPrompt = writing.getByRole('textbox', { name: 'Commit message prompt', exact: true });
-  const prPrompt = writing.getByRole('textbox', { name: 'PR title and description prompt', exact: true });
+  const commitPrompt = writing.getByRole('textbox', { name: 'Commit messages', exact: true });
+  const prPrompt = writing.getByRole('textbox', { name: 'PR descriptions', exact: true });
   await commitPrompt.waitFor();
   assert.equal(await commitPrompt.inputValue(), DEFAULT_DRAFT_SETTINGS.commitPrompt);
   assert.equal(await prPrompt.inputValue(), DEFAULT_DRAFT_SETTINGS.prPrompt);
@@ -300,7 +308,7 @@ try {
   await writing.getByRole('alert').waitFor({ state: 'hidden' });
   await commitPrompt.fill(''); await prPrompt.focus();
   await writing.getByRole('alert').getByText('Enter a prompt of at most 12,000 characters without null bytes.').waitFor();
-  await writing.getByRole('button', { name: 'Restore default', exact: true }).first().click();
+  await writing.locator('[data-action="commit-message"]').getByRole('button', { name: 'Restore defaults', exact: true }).click();
   await writing.getByRole('alert').waitFor({ state: 'hidden' });
   assert.equal(await commitPrompt.inputValue(), DEFAULT_DRAFT_SETTINGS.commitPrompt);
   assert.equal(await prPrompt.inputValue(), 'Write the PR title in Chinese and include a validation section.');
@@ -314,8 +322,48 @@ try {
   await page.waitForFunction(() => document.querySelector('#draft-commitPrompt').value === 'Latest external commit prompt.');
   assert.equal(await prPrompt.inputValue(), 'Latest external PR prompt.');
   await page.evaluate(() => window.aiDraftTest.emit({ type: 'settings-changed', language: { preference: 'zh-CN', resolved: 'zh-CN' } }));
-  await writing.getByRole('group', { name: '提示词范围', exact: true }).waitFor();
-  await writing.locator('[data-action="commit-message"]').scrollIntoViewIfNeeded();
+  assert.equal(await writing.getByRole('group', { name: '提示词范围', exact: true }).count(), 4);
+  assert.equal(await writing.getByRole('checkbox', { name: '自动执行', exact: true }).count(), 6);
+  await page.evaluate(async () => {
+    window.aiDraftTest.automatic = Object.fromEntries(['explanation', 'step-summary', 'conversation-title', 'commit-message', 'pr-description', 'branch-name'].map(action => [action, true]));
+    window.aiDraftTest.emit({ type: 'settings-changed', sidecar: await window.desktop.sidecar.read() });
+    window.aiDraftTest.externalDrafts({ commitPrompt: 'Write in formal English. Use a concise imperative subject, followed by an optional explanatory body.' });
+  });
+  const alignRow = locator => locator.evaluate(node => {
+    const dialog = node.closest('dialog');
+    dialog.scrollTop += node.getBoundingClientRect().top - dialog.getBoundingClientRect().top - 12;
+  });
+  await alignRow(writing.locator('[data-action="explanation"]'));
+  await writing.locator('[data-action="explanation"]').screenshot({ path: 'artifacts/explanation-prompt-settings.png' });
+  const prRow = writing.locator('[data-action="pr-description"]');
+  await prRow.getByRole('button', { name: '恢复默认', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('[data-action="pr-description"] input').checked);
+  const tooltip = dialog.getByRole('tooltip');
+  await prRow.getByRole('textbox').hover();
+  await prRow.getByRole('button', { name: '恢复默认', exact: true }).hover();
+  await tooltip.waitFor();
+  assert.match(await tooltip.innerText(), /Simple model/); assert.match(await tooltip.innerText(), /开启自动执行/); assert.match(await tooltip.innerText(), /Global/);
+  assert.equal(await tooltip.evaluate(node => node.closest('dialog')?.open), true);
+  const scopeBounds = await prRow.locator('.draft-settings-scope').boundingBox(), editorBounds = await prRow.locator('.draft-settings-editor').boundingBox(), dialogBounds = await dialog.boundingBox();
+  assert.ok(scopeBounds.x >= editorBounds.x && scopeBounds.x + scopeBounds.width <= editorBounds.x + editorBounds.width && scopeBounds.y >= editorBounds.y, 'The scope toggle is inside the prompt editor.');
+  assert.equal(await prRow.getByRole('button', { name: 'Global', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await writing.locator('.draft-settings-toolbar').count(), 0, 'There is no shared scope toolbar above the functions.');
+  const tooltipBounds = await tooltip.boundingBox();
+  assert.ok(tooltipBounds.x >= dialogBounds.x && tooltipBounds.x + tooltipBounds.width <= dialogBounds.x + dialogBounds.width, 'Hover help fits inside the dialog.');
+  await alignRow(writing.locator('[data-action="commit-message"]'));
+  await dialog.screenshot({ path: 'artifacts/prompt-inline-scope-global.png' });
+  await page.keyboard.press('Escape');
+  assert.equal(await dialog.isVisible(), true, 'Escape dismisses the tooltip before the dialog.');
+  await prRow.getByRole('button', { name: 'Project', exact: true }).click();
+  await prRow.getByRole('textbox').waitFor();
+  await prRow.getByRole('button', { name: '恢复默认', exact: true }).hover(); await tooltip.waitFor();
+  assert.match(await tooltip.innerText(), /取消 Project 提示词覆盖/);
+  assert.equal(await prRow.getByRole('button', { name: 'Project', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await writing.locator('[data-action="commit-message"]').getByRole('button', { name: 'Global', exact: true }).getAttribute('aria-pressed'), 'true');
+  await alignRow(writing.locator('[data-action="commit-message"]'));
+  await dialog.screenshot({ path: 'artifacts/prompt-inline-scope-project.png' });
+  await page.keyboard.press('Escape');
+  await prRow.screenshot({ path: 'artifacts/pr-prompt-inline-scope.png' });
   await page.screenshot({ path: 'artifacts/draft-writing-settings.png' });
   assert.deepEqual(errors, []); assert.deepEqual(externalRequests, []);
   console.log(JSON.stringify({ ok: true, mockedOnly: true, stepSummaryAndTitle: true, conversationTitle: true, persistedMetadata: true, commitDraftOnly: true, prDraftOnly: true, explicitPrBase: true, humanEditsPreserved: true, lateClosedDialogDraftsDiscarded: true, changedPrBaseDiscardsDraft: true, prErrorsInDialog: true, transportErrorsCleaned: true, prErrorRetryAndReopen: true, noMainChatTurn: true, configurableWritingPrompts: true, persistedDraftSettings: true, draftSettingsRetryAndReset: true, lateSettingsResponsesDiscarded: true }));
