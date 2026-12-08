@@ -4,6 +4,14 @@ A local macOS desktop workspace for alternating between human edits and agent tu
 
 [Website](https://agent-git-labs.github.io/agent-git-desktop/) · [Documentation](https://agent-git-labs.github.io/agent-git-desktop/docs/) · [Download for macOS](https://github.com/agent-git-labs/agent-git-desktop/releases/latest)
 
+## License and About
+
+Agent Git is available under the [MIT License](LICENSE). Third-party components retain their respective licenses and notices, which are included in the application bundle.
+
+Choose **Help → About Agent Git** (or **Agent Git → About Agent Git** on macOS) to view the application version, copyright, license information, and contact details. **Help → MIT License…** displays the complete bundled license without an internet connection.
+
+The Help menu also provides **View on GitHub** and **Contact by Email** shortcuts to the [project repository](https://github.com/agent-git-labs/agent-git-desktop) and [licheng5625@gmail.com](mailto:licheng5625@gmail.com).
+
 ## Website and documentation
 
 The product website and user documentation live in `website/`. They use static HTML, CSS, and JavaScript with no browser dependencies. Run `node website/build.mjs` to regenerate the documentation and search index. To preview the GitHub Pages project path, create a temporary parent directory containing an `agent-git-desktop` symlink to `website/`, serve that parent with a local HTTP server, and open `/agent-git-desktop/`. The **Publish website** workflow generates the documentation and deploys this directory to GitHub Pages when website changes reach `main`; it can also be run manually.

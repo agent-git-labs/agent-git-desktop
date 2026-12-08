@@ -541,12 +541,42 @@ async function demoRepository() {
 function languageSettings(): LanguageSettings {
   return { preference: preferences.language, resolved: resolveLocale(preferences.language, app.getLocale()) };
 }
+async function showLicense() {
+  try {
+    const detail = await readFile(join(app.getAppPath(), 'LICENSE'), 'utf8');
+    const options: Electron.MessageBoxOptions = { type: 'info', title: t('menu.license'), message: 'MIT License', detail, buttons: [t('system.ok')], noLink: true };
+    const parent = nativeWindow();
+    if (parent) await dialog.showMessageBox(parent, options); else await dialog.showMessageBox(options);
+  } catch (error) { dialog.showErrorBox(t('menu.license'), String(error)); }
+}
+function openHelpLink(url: string) {
+  void shell.openExternal(url).catch(error => dialog.showErrorBox(t('menu.help'), String(error)));
+}
 function installMenu() {
+  const email = 'licheng5625@gmail.com';
+  const githubUrl = 'https://github.com/agent-git-labs/agent-git-desktop';
+  app.setAboutPanelOptions({
+    applicationName: 'Agent Git',
+    applicationVersion: app.getVersion(),
+    version: '',
+    copyright: 'Copyright (c) 2026 Agent Git contributors',
+    credits: `${t('about.description')}\n\n${t('about.license')}\n\n${email}\n${githubUrl}\nhttps://agent-git-labs.github.io/agent-git-desktop/`,
+    website: 'https://agent-git-labs.github.io/agent-git-desktop/',
+    iconPath: join(__dirname, '../assets/icon.png'),
+  });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Agent Git', submenu: [{ role: 'about', label: t('menu.about') }, { type: 'separator' }, { role: 'hide', label: t('menu.hide') }, { role: 'quit', label: t('menu.quit') }] },
     { label: ({ en: 'File', 'zh-CN': '文件', de: 'Datei' })[getLocale()], submenu: [{ label: ({ en: 'New Window', 'zh-CN': '新建窗口', de: 'Neues Fenster' })[getLocale()], accelerator: 'CmdOrCtrl+Shift+N', click: () => newDesktopWindow() }, { role: 'close' }] },
     { label: t('menu.edit'), submenu: [{ role: 'undo', label: t('menu.undo') }, { role: 'redo', label: t('menu.redo') }, { type: 'separator' }, { role: 'cut', label: t('menu.cut') }, { role: 'copy', label: t('menu.copy') }, { role: 'paste', label: t('menu.paste') }, { role: 'selectAll', label: t('menu.selectAll') }] },
     { label: t('menu.view'), submenu: [{ role: 'reload', label: t('menu.reload') }, { role: 'toggleDevTools', label: t('menu.devTools') }, { role: 'resetZoom', label: t('menu.resetZoom') }, { role: 'zoomIn', label: t('menu.zoomIn') }, { role: 'zoomOut', label: t('menu.zoomOut') }] },
+    { role: 'help', label: t('menu.help'), submenu: [
+      { id: 'help-about', label: t('menu.about'), click: () => app.showAboutPanel() },
+      { type: 'separator' },
+      { id: 'help-github', label: t('menu.github'), click: () => openHelpLink(githubUrl) },
+      { id: 'help-email', label: t('menu.email'), click: () => openHelpLink(`mailto:${email}`) },
+      { type: 'separator' },
+      { id: 'help-license', label: t('menu.license'), click: () => void showLicense() },
+    ] },
   ]));
 }
 
@@ -1847,7 +1877,6 @@ if (!ownsInstance) app.quit();
 app.on('second-instance', () => newDesktopWindow());
 if (ownsInstance) app.whenReady().then(async () => {
   const appIconPath = join(__dirname, '../assets/icon.png');
-  app.setAboutPanelOptions({ applicationName: 'Agent Git', iconPath: appIconPath });
   if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(appIconPath);
   preferences = new PreferencesStore(app.getPath('userData')); await preferences.load();
   windowCaches = new WindowCacheStore(app.getPath('userData')); await windowCaches.load();
