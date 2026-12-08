@@ -59,6 +59,8 @@ export default {
   "system.closeFailed": "Agent Git 未能完成退出",
   "system.invalidTheme": "无效的外观设置。自定义 CSS 必须小于 256 KB。",
   "system.invalidLanguage": "不支持的语言设置。",
+  "menu.openRecent": "打开最近的项目",
+  "menu.noRecentProjects": "暂无最近项目",
   "menu.about": "关于 Agent Git",
   "menu.help": "帮助",
   "menu.github": "在 GitHub 上查看",

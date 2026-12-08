@@ -5,6 +5,7 @@ import { sortConversationRows } from '../shared/conversation-order';
 import { useI18n } from './i18n';
 import { useNavigationLabels } from './navigation-i18n';
 import { useAiLabels } from './ai-labels';
+import { HelpIconButton, HelpTooltip } from './HelpIconButton';
 import './navigation.css';
 import { useArchiveLabels } from './archive-labels';
 
@@ -38,9 +39,12 @@ function ConversationStatus({ runtime }: { runtime?: ConversationRuntimeStatus }
   const queued = !!runtime?.state.queue.length;
   if (!pending && !running && !queued) return null;
   const title = pending ? runtime?.approval?.kind === 'question' ? labels.inputNeeded : labels.approvalNeeded : runtime?.busy && runtime.state.phase === 'idle' ? t('ui.status.workspaceBusy') : running ? labels.running : labels.queued;
-  return <span className={`conversation-runtime-status ${pending ? 'needs-approval' : running ? 'is-running' : 'is-queued'}`} role="img" aria-label={title} title={title} data-part="conversation-runtime-status" data-status={pending ? 'approval' : running ? 'running' : 'queued'}>
-    {pending ? <CircleAlert size={14} aria-hidden="true" /> : running ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : <Clock3 size={14} aria-hidden="true" />}
-  </span>;
+  const help = t(pending ? runtime?.approval?.kind === 'question' ? 'ui.chat.runtimeQuestionHelp' : 'ui.chat.runtimeApprovalHelp' : runtime?.busy && runtime.state.phase === 'idle' ? 'ui.chat.runtimeBusyHelp' : running ? 'ui.chat.runtimeRunningHelp' : 'ui.chat.runtimeQueuedHelp');
+  return <HelpTooltip label={title} help={help} className="conversation-status-help">
+    {({ describedBy }) => <span className={`conversation-runtime-status ${pending ? 'needs-approval' : running ? 'is-running' : 'is-queued'}`} role="img" aria-label={title} aria-describedby={describedBy} data-part="conversation-runtime-status" data-status={pending ? 'approval' : running ? 'running' : 'queued'}>
+      {pending ? <CircleAlert size={14} aria-hidden="true" /> : running ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : <Clock3 size={14} aria-hidden="true" />}
+    </span>}
+  </HelpTooltip>;
 }
 
 export function ConversationPicker(props: Props) {
@@ -103,11 +107,13 @@ export function ConversationPicker(props: Props) {
   const deletionLocked = (thread: CodexThreadSummary) => { const runtime = runtimeFor(thread); return !!runtime && (runtime.state.phase !== 'idle' || !!runtime.state.queue.length || !!runtime.approval); };
   return <div className="conversation-picker" data-part="conversation-picker" ref={root}>
     <div className="conversation-picker-heading">
-      <button ref={toggle} className="conversation-picker-toggle" aria-label={t('ui.chat.conversations')} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}><History size={13} /><span><strong>{title}</strong>{readOnly && <small className="conversation-archive-badge" data-part="conversation-archived">{archive.readOnly}</small>}{selected && <small>{selected.branch && `${selected.branch} · `}{formatDate(selected.updatedAt, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</small>}</span>{!readOnly && !currentRuntime?.approval && <ConversationStatus runtime={currentRuntime} />}<ChevronDown size={12} /></button>
-      {!readOnly && currentRuntime?.approval && <button type="button" className="icon-button conversation-review-approval" aria-label={labels.reviewApproval} title={labels.reviewApproval} onClick={props.onReviewApproval}><ConversationStatus runtime={currentRuntime} /></button>}
-      {selected && props.rename && <button className="icon-button" title={t('ui.chat.renameConversation')} aria-label={t('ui.chat.renameConversation')} disabled={readOnly || props.locked || props.loading} onClick={() => { setNewTitle(title); setRenameError(''); setRenaming(true); }}><Pencil size={12} /></button>}
-      {props.generateTitle && <button className="icon-button" title={ai.generateConversation} aria-label={ai.generateConversation} disabled={readOnly || props.generatingTitle || props.loading} onClick={props.generateTitle}>{props.generatingTitle ? <LoaderCircle className="spin" size={12} /> : <Sparkles size={12} />}</button>}
-      <button className="icon-button" aria-label={t('ui.chat.newConversation')} title={t('ui.chat.newConversation')} onClick={() => { props.select(null); setExpanded(false); }} disabled={props.locked || props.loading}><Plus size={14} /></button>
+      <HelpTooltip label={t('ui.chat.conversations')} help={t('ui.chat.conversationsHelp')} className="conversation-picker-toggle-help">
+        {({ describedBy, close }) => <button type="button" ref={toggle} className="conversation-picker-toggle" aria-label={t('ui.chat.conversations')} aria-describedby={describedBy} aria-expanded={expanded} onClick={() => { close(); setExpanded(value => !value); }}><History size={13} /><span><strong>{title}</strong>{readOnly && <small className="conversation-archive-badge" data-part="conversation-archived">{archive.readOnly}</small>}{selected && <small>{selected.branch && `${selected.branch} · `}{formatDate(selected.updatedAt, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</small>}</span>{!readOnly && !currentRuntime?.approval && <ConversationStatus runtime={currentRuntime} />}<ChevronDown size={12} /></button>}
+      </HelpTooltip>
+      {!readOnly && currentRuntime?.approval && <HelpIconButton className="conversation-review-approval" label={labels.reviewApproval} help={t('ui.chat.reviewRequestHelp')} onClick={() => props.onReviewApproval?.()}><ConversationStatus runtime={currentRuntime} /></HelpIconButton>}
+      {selected && props.rename && <HelpIconButton label={t('ui.chat.renameConversation')} help={t('ui.chat.renameConversationHelp')} disabled={readOnly || props.locked || props.loading} onClick={() => { setNewTitle(title); setRenameError(''); setRenaming(true); }}><Pencil size={12} /></HelpIconButton>}
+      {props.generateTitle && <HelpIconButton label={ai.generateConversation} help={t(props.generatingTitle ? 'ui.chat.conversationAiBusyHelp' : 'ui.chat.generateConversationTitleHelp')} disabled={readOnly || props.loading} busy={props.generatingTitle} onClick={props.generateTitle}>{props.generatingTitle ? <LoaderCircle className="spin" size={12} /> : <Sparkles size={12} />}</HelpIconButton>}
+      <HelpIconButton label={t('ui.chat.newConversation')} help={t('ui.chat.newConversationHelp')} onClick={() => { props.select(null); setExpanded(false); }} disabled={props.locked || props.loading}><Plus size={14} /></HelpIconButton>
     </div>
     {renaming && selected && !readOnly && <form className="conversation-rename" onSubmit={event => { event.preventDefault(); if (!newTitle.trim() || renamePending) return; setRenamePending(true); void props.rename?.(selected.localId ?? selected.id, newTitle.trim()).then(() => setRenaming(false)).catch(cause => setRenameError(String(cause))).finally(() => setRenamePending(false)); }}><input aria-label={t('ui.chat.renameConversation')} autoFocus maxLength={240} value={newTitle} disabled={renamePending} onChange={event => setNewTitle(event.target.value)} /><button type="submit" className="icon-button" aria-label={t('ui.chat.saveEdit')} disabled={!newTitle.trim() || renamePending}><Check size={13} /></button><button type="button" className="icon-button" aria-label={t('ui.common.cancel')} onClick={() => setRenaming(false)}><X size={13} /></button></form>}
     {renameError && <p className="conversation-load-error" role="alert">{renameError}</p>}

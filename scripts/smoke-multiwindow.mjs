@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { _electron as electron } from 'playwright-core';
 
 // Exercise shared runtimes and independent renderer caches using local provider fixtures.
@@ -130,7 +130,7 @@ function connect(config) {
   child.on('error', fail); child.on('exit', code => fail(new Error(`MCP exited (${code}): ${stderr}`)));
   const rpc = (method, params) => new Promise((resolve, reject) => {
     const id = ++sequence;
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`MCP timeout: ${method}`)); }, 60_000);
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`MCP timeout: ${method}${params?.name ? ` (${params.name})` : ''}`)); }, 60_000);
     pending.set(id, { resolve, reject, timer }); child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
   });
   return {
@@ -172,12 +172,27 @@ try {
   application = await electron.launch({ executablePath, args: [...(executablePath ? [] : ['.']), `--user-data-dir=${userData}`], env, timeout: 30_000 });
   const first = await application.firstWindow(), errors = [];
   first.on('pageerror', error => errors.push(error.message)); first.setDefaultTimeout(30_000);
+  assert.equal(await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle()), 'Agent Git');
   await first.locator('[data-part="welcome-demo"]').click();
   await first.locator('[data-part="step-card"]').first().waitFor({ timeout: 60_000 });
   await until(() => first.getByRole('button', { name: 'New conversation', exact: true }).isEnabled(), Boolean, 'first workspace');
   client = connect(JSON.parse(await readFile(join(userData, 'mcp', 'client.json'), 'utf8')).mcpServers.agent_git); await client.initialize();
   const firstId = (await client.call('desktop_windows'))[0].windowId;
   const original = await client.call('desktop_state', { windowId: firstId }), pathA = original.repository.path, idA = original.context.conversationId;
+  const nativeTitle = id => application.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).getTitle(), id);
+  assert.equal(await nativeTitle(firstId), `${basename(original.context.repositoryPath)} — Agent Git`);
+  await application.evaluate(({ shell }) => {
+    globalThis.originalShowItemInFolder = shell.showItemInFolder;
+    shell.showItemInFolder = path => { globalThis.revealedFile = path; };
+  });
+  try {
+    await first.evaluate(workspacePath => window.desktop.revealFile('src/App.tsx', workspacePath), pathA);
+    assert.equal(await application.evaluate(() => globalThis.revealedFile), join(pathA, 'src/App.tsx'));
+    await assert.rejects(first.evaluate(() => window.desktop.revealFile('src/App.tsx', '/stale-workspace')));
+    await assert.rejects(first.evaluate(workspacePath => window.desktop.revealFile('../outside.txt', workspacePath), pathA));
+  } finally {
+    await application.evaluate(({ shell }) => { shell.showItemInFolder = globalThis.originalShowItemInFolder; });
+  }
   const launchPath = executablePath ?? (await import('electron')).default;
   const extraProcess = spawn(launchPath, [...(executablePath ? [] : ['.']), `--user-data-dir=${userData}`], { env, stdio: 'ignore' });
   await until(() => Promise.resolve(application.windows().length), count => count === 2, 'second launch creates a shared window');
@@ -215,6 +230,10 @@ try {
   const projectWindow = application.windows().find(page => page !== first && page !== second);
   await until(() => client.call('desktop_state', { windowId: projectResult.windowId }), state => state.context?.repositoryPath === otherProject, 'new project selected in its own window');
   await projectWindow.getByRole('textbox', { name: 'Task for the agent' }).waitFor();
+  assert.equal(await nativeTitle(secondId), `${basename(original.context.repositoryPath)} — Agent Git`);
+  assert.equal(await nativeTitle(projectResult.windowId), 'another-project — Agent Git');
+  await projectWindow.evaluate(() => { document.title = 'An unrelated page title'; });
+  assert.equal(await nativeTitle(projectResult.windowId), 'another-project — Agent Git');
   assert.equal(await projectWindow.getByRole('textbox', { name: 'Task for the agent' }).inputValue(), '');
   assert.equal((await client.call('desktop_state', { windowId: firstId })).context.workspacePath, pathA);
   assert.equal((await client.call('desktop_state', { windowId: firstId })).agent.phase, 'running');
@@ -222,10 +241,41 @@ try {
   const sameProject = await projectWindow.evaluate(path => window.desktop.openProject(path), otherProject);
   assert.equal(sameProject.windowId, projectResult.windowId);
   assert.equal(application.windows().length, 3);
+  await application.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).minimize(), projectResult.windowId);
+  const existingProject = await first.evaluate(path => window.desktop.openProject(path), otherProject);
+  assert.equal(existingProject.windowId, projectResult.windowId, 'Opening a project from another window reuses its existing window.');
+  assert.equal(await application.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).isMinimized(), projectResult.windowId), false);
+  assert.equal(application.windows().length, 3);
+  if (process.platform === 'darwin') {
+    const recentLabel = path => `${basename(path)} — ${dirname(path)}`;
+    const dockItems = await application.evaluate(({ app }) => app.dock.getMenu().items.find(item => item.label === 'Open Recent').submenu.items.map(item => item.label));
+    assert.deepEqual(dockItems, [recentLabel(otherProject), recentLabel(original.context.repositoryPath)]);
+    await application.evaluate(({ app }, label) => {
+      const item = app.dock.getMenu().items.find(item => item.label === 'Open Recent').submenu.items.find(item => item.label === label);
+      item.click();
+    }, recentLabel(original.context.repositoryPath));
+    await until(() => client.call('desktop_windows'), list => list.some(item => item.focused && item.repositoryPath === original.context.repositoryPath), 'Dock focuses the existing project');
+    assert.equal(application.windows().length, 3);
+    assert.equal(await first.getByRole('textbox', { name: 'Task for the agent' }).inputValue(), 'First window private draft');
+  }
   await application.evaluate(({ app }) => app.emit('activate', {}, true));
   assert.equal(application.windows().length, 3, 'Dock activation must only focus an existing window.');
   await application.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).close(), projectResult.windowId);
   await until(() => Promise.resolve(application.windows().length), count => count === 2, 'close the other project without stopping the original turn');
+  if (process.platform === 'darwin') {
+    await application.evaluate(({ app }, path) => {
+      const item = app.dock.getMenu().items.find(item => item.label === 'Open Recent').submenu.items.find(item => item.label.endsWith(path));
+      item.click();
+    }, `${basename(otherProject)} — ${dirname(otherProject)}`);
+    const reopened = await until(() => client.call('desktop_windows'), list => list.find(item => item.repositoryPath === otherProject), 'Dock reopens a closed project');
+    const reopenedId = reopened.find(item => item.repositoryPath === otherProject).windowId;
+    assert.equal(await nativeTitle(reopenedId), 'another-project — Agent Git');
+    await application.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).close(), reopenedId);
+    await until(() => Promise.resolve(application.windows().length), count => count === 2, 'close the reopened project');
+    await client.call('repository_forget', { path: otherProject, windowId: firstId });
+    const remaining = await application.evaluate(({ app }) => app.dock.getMenu().items.find(item => item.label === 'Open Recent').submenu.items.map(item => item.label));
+    assert.deepEqual(remaining, [`${basename(original.context.repositoryPath)} — ${dirname(original.context.repositoryPath)}`]);
+  }
   const command = async (sequence, value) => { const file = join(control, `command-${String(sequence).padStart(3, '0')}.json`); await writeFile(`${file}.tmp`, JSON.stringify(value)); await rename(`${file}.tmp`, file); };
   await command(1, { kind: 'message', cwd: pathA, id: 'shared-message', text: 'One live message reaches both windows.' });
   for (const page of [first, second]) await page.getByText('One live message reaches both windows.', { exact: true }).waitFor();
