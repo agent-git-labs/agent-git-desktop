@@ -3,6 +3,8 @@ import { LoaderCircle, RefreshCw, ShieldCheck, Sparkles, Zap } from 'lucide-reac
 import type { AgentModel, HarnessId } from '../shared/types';
 import type { SidecarAction, SidecarProfile, SidecarProfileKey, SidecarProfiles, SidecarSettings, SidecarTier, SidecarUpdate } from '../shared/ai-types';
 import { AUTOMATIC_SIDECAR_ACTIONS, SIDECAR_ACTIONS, assignSidecarActions, resolveGuardrailProfile, sidecarTierFor } from '../shared/sidecar-settings';
+import type { DraftSettings } from '../shared/draft-settings';
+import { DraftSettingsPanel } from './DraftSettingsPanel';
 import { ModelControls } from './ModelControls';
 import { useSidecarLabels } from './sidecar-labels';
 import './SidecarSettingsPanel.css';
@@ -56,7 +58,13 @@ function SidecarProfileCard({ harness, tier, profile, inherited = false, saving,
   </fieldset>;
 }
 
-function FunctionList({ profiles, update }: { profiles: SidecarProfiles; update: (tier: SidecarTier, value: SidecarUpdate) => void }) {
+const actionPrompts: Partial<Record<SidecarAction, keyof DraftSettings>> = {
+  'commit-message': 'commitPrompt',
+  'pr-description': 'prPrompt',
+  'branch-name': 'branchPrompt',
+};
+
+function FunctionList({ profiles, update, repositoryPath }: { profiles: SidecarProfiles; update: (tier: SidecarTier, value: SidecarUpdate) => void; repositoryPath?: string }) {
   const labels = useSidecarLabels();
   const automatic = profiles.automatic ?? {};
   const moveTo = (action: SidecarAction, target: SidecarTier) => {
@@ -72,22 +80,28 @@ function FunctionList({ profiles, update }: { profiles: SidecarProfiles; update:
   };
   return <div className="sidecar-functions" data-part="sidecar-functions">
     <h4>{labels.actionsLabel}</h4>
-    <ul className="sidecar-function-list">
+    <DraftSettingsPanel repositoryPath={repositoryPath}>{renderPrompt => <ul className="sidecar-function-list">
       {SIDECAR_ACTIONS.map(action => {
         const tier = sidecarTierFor(profiles, action);
+        const prompt = actionPrompts[action];
         return <li key={action} className="sidecar-function" data-action={action}>
-          <div className="sidecar-function-text"><strong>{labels.actions[action]}</strong><small>{labels.actionHelp[action]}</small></div>
-          <div className="segmented small sidecar-function-tier" role="group" aria-label={labels.actions[action]}>
-            <button type="button" className={tier === 'smart' ? 'chosen' : ''} aria-pressed={tier === 'smart'} onClick={() => moveTo(action, 'smart')}>{labels.smart}</button>
-            <button type="button" className={tier === 'quick' ? 'chosen' : ''} aria-pressed={tier === 'quick'} onClick={() => moveTo(action, 'quick')}>{labels.quick}</button>
+          <div className="sidecar-function-header">
+            <div className="sidecar-function-text"><strong>{labels.actions[action]}</strong><small>{labels.actionHelp[action]}</small></div>
+            <div className="sidecar-function-controls">
+              <div className="segmented small sidecar-function-tier" role="group" aria-label={labels.actions[action]}>
+                <button type="button" className={tier === 'smart' ? 'chosen' : ''} aria-pressed={tier === 'smart'} onClick={() => moveTo(action, 'smart')}>{labels.smart}</button>
+                <button type="button" className={tier === 'quick' ? 'chosen' : ''} aria-pressed={tier === 'quick'} onClick={() => moveTo(action, 'quick')}>{labels.quick}</button>
+              </div>
+              {AUTOMATIC_SIDECAR_ACTIONS.includes(action) && <label className="sidecar-function-auto" title={labels.automaticHelp}>
+                <input type="checkbox" checked={automatic[action] === true} onChange={event => toggleAutomatic(action, event.target.checked)} />
+                <span>{labels.automatic}</span>
+              </label>}
+            </div>
           </div>
-          {AUTOMATIC_SIDECAR_ACTIONS.includes(action) && <label className="sidecar-function-auto" title={labels.automaticHelp}>
-            <input type="checkbox" checked={automatic[action] === true} onChange={event => toggleAutomatic(action, event.target.checked)} />
-            <span>{labels.automatic}</span>
-          </label>}
+          {prompt && renderPrompt(prompt)}
         </li>;
       })}
-    </ul>
+    </ul>}</DraftSettingsPanel>
     <p className="sidecar-function-help">{labels.exclusiveHelp} {labels.automaticHelp}</p>
   </div>;
 }
@@ -113,7 +127,7 @@ function applyUpdate(settings: SidecarSettings, { harness, tier, value }: Pendin
   };
 }
 
-export function SidecarSettingsPanel({ currentHarness = 'codex', section = 'all' }: { currentHarness?: HarnessId; section?: 'all' | 'guardrail' }) {
+export function SidecarSettingsPanel({ currentHarness = 'codex', section = 'all', repositoryPath }: { currentHarness?: HarnessId; section?: 'all' | 'guardrail'; repositoryPath?: string }) {
   const labels = useSidecarLabels();
   const instanceId = useId();
   const tabs = useRef<Partial<Record<HarnessId, HTMLButtonElement>>>({});
@@ -191,7 +205,7 @@ export function SidecarSettingsPanel({ currentHarness = 'codex', section = 'all'
         <div className="sidecar-profiles-grid">
           {(['smart', 'quick'] as const).map(tier => <SidecarProfileCard key={tier} harness={harness} tier={tier} profile={settings[harness][tier]} saving={!!saving[`${harness}:${tier}`]} error={errors[`${harness}:${tier}`] ?? ''} update={update} />)}
         </div>
-        <FunctionList profiles={settings[harness]} update={update} />
+        <FunctionList profiles={settings[harness]} update={update} repositoryPath={repositoryPath} />
       </>}
     </div>
   </div>;

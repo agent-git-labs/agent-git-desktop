@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_DRAFT_SETTINGS } from '../src/shared/draft-settings.ts';
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
 const code = await build({
-  stdin: { contents: `import React from 'react'; import { createRoot } from 'react-dom/client'; import { I18nProvider } from './src/renderer/i18n'; import { DraftSettingsPanel } from './src/renderer/DraftSettingsPanel'; createRoot(document.getElementById('root')).render(<I18nProvider><DraftSettingsPanel repositoryPath='/project/a' /></I18nProvider>);`, resolveDir: repositoryRoot, loader: 'tsx' },
+  stdin: { contents: `import React from 'react'; import { createRoot } from 'react-dom/client'; import { I18nProvider } from './src/renderer/i18n'; import { SidecarSettingsPanel } from './src/renderer/SidecarSettingsPanel'; createRoot(document.getElementById('root')).render(<I18nProvider><SidecarSettingsPanel repositoryPath='/project/a' /></I18nProvider>);`, resolveDir: repositoryRoot, loader: 'tsx' },
   bundle: true, write: false, format: 'iife', outfile: 'check.js', loader: { '.css': 'empty' },
 });
 const browser = await chromium.launch({ ...(process.env.AGENT_GIT_CHROMIUM ? { executablePath: process.env.AGENT_GIT_CHROMIUM } : { channel: 'chrome' }), headless: true });
@@ -24,6 +24,7 @@ try {
     window.draftScopeTest = { delay: false, get: state, release: () => { deferred?.(); deferred = undefined; }, emit, global: update => { global = { ...global, ...update }; emit({ type: 'settings-changed', drafts: global }); } };
     window.desktop = {
       getLanguage: async () => ({ preference: 'en', resolved: 'en' }), onAgentEvent: callback => { listeners.add(callback); return () => listeners.delete(callback); },
+      agentModels: async () => [], sidecar: { read: async () => ({ codex: { smart: {}, quick: {} }, claude: { smart: {}, quick: {} } }) },
       getDraftSettingsState: async () => state(), getDraftSettings: async () => global,
       setDraftSettings: async update => { global = { ...global, ...update }; emit({ type: 'settings-changed', drafts: global }); return structuredClone(global); },
       setProjectDraftSettings: async (path, update) => {
