@@ -161,6 +161,7 @@ export interface DesktopApi {
   refresh(): Promise<Repository>;
   readFile(path: string): Promise<string>;
   readFilePreview(path: string): Promise<FilePreview>;
+  revealFile(path: string, workspacePath: string): Promise<void>;
   saveFile(path: string, content: string, expectedContent?: string, workspacePath?: string): Promise<Repository>;
   saveLiveFile(path: string, content: string, expectedContent?: string, workspacePath?: string): Promise<Repository>;
   checkpoint(title?: string, actor?: Actor): Promise<Repository>;

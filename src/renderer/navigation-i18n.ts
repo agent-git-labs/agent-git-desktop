@@ -3,6 +3,8 @@ import { useI18n } from './i18n';
 const labels = {
   en: {
     newWindow: 'New window',
+    newWindowHelp: 'Open another Agent Git window while keeping this window’s conversation and draft.',
+    revealInFinder: 'Show in Finder', revealInFileManager: 'Show in File Manager',
     saveBeforeClose: 'The window could not save its editor changes. Resolve the save error before closing.',
     running: 'Running', approvalNeeded: 'Approval required', inputNeeded: 'Your answer is needed', queued: 'Messages queued', reviewApproval: 'Review pending request',
     tabs: 'Open files', closeTab: 'Close file', closeOthers: 'Close other files', closeAll: 'Close all files', tabActions: 'File tab actions',
@@ -14,6 +16,8 @@ const labels = {
   },
   'zh-CN': {
     newWindow: '新建窗口',
+    newWindowHelp: '打开另一个 Agent Git 窗口，保留当前窗口的对话和草稿。',
+    revealInFinder: '在 Finder 中显示', revealInFileManager: '在文件管理器中显示',
     saveBeforeClose: '当前窗口未能保存编辑内容，请处理保存错误后再关闭。',
     running: '正在运行', approvalNeeded: '需要批准', inputNeeded: '需要你的回答', queued: '有待发送消息', reviewApproval: '处理待确认请求',
     tabs: '打开的文件', closeTab: '关闭文件', closeOthers: '关闭其他文件', closeAll: '关闭所有文件', tabActions: '文件标签操作',
@@ -25,6 +29,8 @@ const labels = {
   },
   de: {
     newWindow: 'Neues Fenster',
+    newWindowHelp: 'Ein weiteres Agent-Git-Fenster öffnen. Die Unterhaltung und der Entwurf dieses Fensters bleiben erhalten.',
+    revealInFinder: 'Im Finder anzeigen', revealInFileManager: 'Im Dateimanager anzeigen',
     saveBeforeClose: 'Die Änderungen konnten nicht gespeichert werden. Beheben Sie den Speicherfehler, bevor Sie das Fenster schließen.',
     running: 'Wird ausgeführt', approvalNeeded: 'Genehmigung erforderlich', inputNeeded: 'Ihre Antwort ist erforderlich', queued: 'Nachrichten in der Warteschlange', reviewApproval: 'Ausstehende Anfrage prüfen',
     tabs: 'Geöffnete Dateien', closeTab: 'Datei schließen', closeOthers: 'Andere Dateien schließen', closeAll: 'Alle Dateien schließen', tabActions: 'Dateireiter-Aktionen',

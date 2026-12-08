@@ -26,7 +26,7 @@
   .editor-tab-close { display: flex; flex: 0 0 19px; align-items: center; justify-content: center; height: 22px; margin-right: 3px; border-radius: 4px; color: var(--color-tertiary); }
   .editor-tab-close:hover { background: var(--color-hover); color: var(--color-text); }
   .editor-tabs-actions { position: relative; flex: 0 0 auto; }
-  .editor-tabs-menu { position: absolute; top: 30px; right: 0; z-index: 20; min-width: 170px; padding: 5px; border: 1px solid var(--color-border); border-radius: var(--radius); background: var(--color-surface); box-shadow: var(--shadow-sheet); }
+  .editor-tabs-menu { position: fixed; z-index: 20; min-width: 170px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; padding: 5px; border: 1px solid var(--color-border); border-radius: var(--radius); background: var(--color-surface); box-shadow: var(--shadow-sheet); }
   .editor-tabs-menu > button { display: block; width: 100%; padding: 7px 9px; border-radius: 4px; white-space: nowrap; text-align: left; font-size: 11px; }
   .editor-tabs-menu > button:hover { background: var(--color-hover); }
   .navigation-search { display: flex; align-items: center; gap: 6px; margin: 3px 3px 7px; padding: 6px 8px; border: 1px solid var(--color-border); border-radius: 6px; color: var(--color-tertiary); background: var(--color-surface); }

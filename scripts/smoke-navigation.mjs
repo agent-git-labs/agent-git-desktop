@@ -47,7 +47,7 @@ try {
     ];
     const listeners = new Set();
     window.navigationTest = {
-      files, saves: [], view: null, complete: null, fail: false, searches: [],
+      files, saves: [], reveals: [], view: null, complete: null, fail: false, searches: [],
       emit: event => { for (const listener of listeners) listener(event); },
     };
     window.desktop = {
@@ -66,6 +66,7 @@ try {
       conversationScope: async () => 'draft:test',
       openRepository: async () => repository,
       readFilePreview: async path => ({ kind: 'text', content: files[path] }),
+      revealFile: async (path, workspacePath) => { window.navigationTest.reveals.push({ path, workspacePath }); },
       diff: async (_ids, path) => ({ path, before: '', after: files[path], binary: false, additions: 1, deletions: 0 }),
       saveLiveFile: async (path, content, expected) => {
         if (window.navigationTest.fail) throw new Error('Save failed');
@@ -103,6 +104,13 @@ try {
   assert.deepEqual(await page.evaluate(() => window.navigationTest.saves), ['src/a.ts']);
   assert.equal(await page.evaluate(() => window.navigationTest.files['src/a.ts']), 'const a = 3;\n');
   assert.equal(await page.getByRole('tab', { name: 'src/a.ts', exact: true }).count(), 1);
+
+  await page.getByRole('tab', { name: 'src/a.ts', exact: true }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Show in Finder', exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => window.navigationTest.reveals), [{ path: 'src/a.ts', workspacePath: '/navigation' }]);
+  assert.equal(await page.getByRole('tab', { name: 'src/b.ts', exact: true }).getAttribute('aria-selected'), 'true');
+  assert.deepEqual(await page.evaluate(() => window.navigationTest.saves), ['src/a.ts']);
+  assert.equal(await page.getByRole('menu').count(), 0);
 
   await page.getByRole('tab', { name: 'src/a.ts', exact: true }).click();
   await editor.waitFor();
@@ -172,7 +180,7 @@ try {
   await page.screenshot({ path: 'artifacts/navigation-workflow.png' });
 
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ ok: true, tabs: true, autosave: true, saveFailureRetainsTab: true, quickOpen: true, branchSearch: true, conversationSearch: true, mcpClose: true }));
+  console.log(JSON.stringify({ ok: true, tabs: true, revealInactiveTab: true, autosave: true, saveFailureRetainsTab: true, quickOpen: true, branchSearch: true, conversationSearch: true, mcpClose: true }));
 } finally {
   await browser?.close();
   if (server.listening) await new Promise(resolve => server.close(resolve));

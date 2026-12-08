@@ -25,7 +25,7 @@ kbd { font: .76rem var(--font-ui); color: var(--color-tertiary); }
 ::-webkit-scrollbar-thumb { border: 2px solid transparent; background: var(--color-border); background-clip: padding-box; border-radius: 10px; }
 .app-shell { height: 100vh; display: flex; flex-direction: column; min-width: 950px; }
 .titlebar { display: flex; align-items: center; gap: var(--space-4); height: 58px; flex: 0 0 58px; padding: 0 var(--space-4) 0 82px; background: var(--color-toolbar); backdrop-filter: blur(var(--blur)); -webkit-app-region: drag; position: relative; z-index: 10; box-shadow: 0 1px 0 var(--color-border); }
-.titlebar button, .titlebar input, .titlebar select, .branch-popover { -webkit-app-region: no-drag; }
+.titlebar button, .titlebar input, .titlebar select, .titlebar .help-icon-trigger, .branch-popover { -webkit-app-region: no-drag; }
 .titlebar-leading, .titlebar-actions, .branch-button, .toolbar-button, .repository-switcher { display: flex; align-items: center; gap: var(--space-2); }
 .titlebar-leading { min-width: 250px; gap: 10px; }
 .app-icon { display: block; flex: 0 0 auto; object-fit: contain; user-select: none; }.brand-mark { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; }

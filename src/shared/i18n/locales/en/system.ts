@@ -59,6 +59,8 @@ export default {
   "system.closeFailed": "Agent Git could not finish closing",
   "system.invalidTheme": "Invalid theme. Custom CSS must be smaller than 256 KB.",
   "system.invalidLanguage": "Unsupported language preference.",
+  "menu.openRecent": "Open Recent",
+  "menu.noRecentProjects": "No Recent Projects",
   "menu.about": "About Agent Git",
   "menu.hide": "Hide Agent Git",
   "menu.quit": "Quit Agent Git",

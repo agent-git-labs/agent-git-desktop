@@ -107,6 +107,21 @@ test('image reads reject oversized files and directories', async t => {
   await assert.rejects(service.readFilePreview('missing.png'), /ENOENT/);
 });
 
+test('file manager paths stay inside the workspace and do not read file contents', async t => {
+  const { temporary, root, service } = await fixture(t);
+  await writeFile(join(root, 'large.bin'), Buffer.alloc(maxFileBytes + 1));
+  await writeFile(join(temporary, 'outside.txt'), 'Outside the workspace.');
+  await symlink(join(temporary, 'outside.txt'), join(root, 'escape.txt'));
+  await mkdir(join(root, 'directory'));
+  assert.equal(await service.filePathForReveal('large.bin'), join(root, 'large.bin'));
+  for (const path of ['../outside.txt', join(temporary, 'outside.txt'), '.git/config', 'directory/../large.bin', 'directory\\large.bin', 'large.bin\0']) {
+    await assert.rejects(service.filePathForReveal(path));
+  }
+  await assert.rejects(service.filePathForReveal('escape.txt'), /Symbolic links pointing outside/);
+  await assert.rejects(service.filePathForReveal('missing.txt'), /ENOENT/);
+  await assert.rejects(service.filePathForReveal('directory'), /regular file/);
+});
+
 test('image previews recognize file signatures independently of filename extensions', async t => {
   const { root, service } = await fixture(t);
   const signatures: [string, Buffer, string][] = [

@@ -2,8 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEventHan
 import { createPortal } from 'react-dom';
 import './HelpIconButton.css';
 
-export function HelpIconButton({ label, help, disabled, busy, onClick, onMouseDown, children, part, className = '', 'aria-haspopup': ariaHasPopup, 'aria-pressed': ariaPressed }: {
-  part?: string; className?: string; label: string; help: string; disabled?: boolean; busy?: boolean; onClick: () => void; onMouseDown?: MouseEventHandler<HTMLButtonElement>; children: ReactNode; 'aria-haspopup'?: 'dialog'; 'aria-pressed'?: boolean;
+export function HelpIconButton({ label, help, disabled, busy, onClick, onMouseDown, children, part, variant = 'icon', className = '', 'aria-haspopup': ariaHasPopup, 'aria-pressed': ariaPressed }: {
+  part?: string; variant?: 'icon' | 'toolbar'; className?: string; label: string; help: string; disabled?: boolean; busy?: boolean; onClick: () => void; onMouseDown?: MouseEventHandler<HTMLButtonElement>; children: ReactNode; 'aria-haspopup'?: 'dialog'; 'aria-pressed'?: boolean;
 }) {
   const id = useId();
   const anchor = useRef<HTMLSpanElement>(null), tooltip = useRef<HTMLDivElement>(null);
@@ -40,7 +40,7 @@ export function HelpIconButton({ label, help, disabled, busy, onClick, onMouseDo
   }, [open]);
   return <>
     <span ref={anchor} className="help-icon-trigger" data-part={part} tabIndex={unavailable ? 0 : undefined} aria-label={unavailable ? label : undefined} aria-describedby={unavailable && open ? id : undefined} onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}>
-      <button type="button" className={`icon-button ${className}`} aria-label={label} aria-describedby={open ? id : undefined} aria-haspopup={ariaHasPopup} aria-pressed={ariaPressed} aria-busy={busy || undefined} disabled={unavailable} onMouseDown={onMouseDown} onClick={() => { close(); onClick(); }}>
+      <button type="button" className={`${variant === 'toolbar' ? 'toolbar-button' : 'icon-button'} ${className}`} aria-label={label} aria-describedby={open ? id : undefined} aria-haspopup={ariaHasPopup} aria-pressed={ariaPressed} aria-busy={busy || undefined} disabled={unavailable} onMouseDown={onMouseDown} onClick={() => { close(); onClick(); }}>
         {children}
       </button>
     </span>
