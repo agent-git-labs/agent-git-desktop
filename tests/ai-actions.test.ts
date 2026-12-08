@@ -381,12 +381,19 @@ test('Step mutations during generation prevent a stale result from replacing hum
 
 test('explanations use scoped MCP and preserve human replies without changing the main history', async t => {
   const f = await fixture(t);
-  f.setRun(input => answer(input, 'The constant is used as a default.'));
+  f.setDraftSettings({ explanationPrompt: 'Explain the purpose of each selected function.' });
+  f.setRun(input => {
+    assert.match(input.prompt, /Explain the purpose of each selected function/);
+    return answer(input, 'The constant is used as a default.');
+  });
   const first = await f.actions.explain({ workspacePath: f.root, target: f.target });
   assert.deepEqual(first.messages.map(item => item.role), ['user', 'assistant']);
   assert.equal(first.target.startLine, 1); assert.equal(f.history().messages.length, 1);
   assert.equal(Object.hasOwn(first, 'source'), false);
+  f.setDraftSettings({ explanationPrompt: 'Write in German and focus on boundary conditions.' });
   f.setRun(async input => {
+    assert.match(input.prompt, /Write in German and focus on boundary conditions/);
+    assert.doesNotMatch(input.prompt, /Explain the purpose of each selected function/);
     assert.match(input.prompt, /The constant is used as a default/); assert.match(input.prompt, /Why is the value 1/);
     return answer(input, 'The selected source initializes it to 1.');
   });
@@ -446,8 +453,10 @@ test('working file changes while explaining reject the stale answer while retain
 
 test('diff explanations use selected snapshot lines and remain isolated from later working edits', async t => {
   const f = await fixture(t), step = (await f.repository.saveFile('source.ts', 'export const value = 5;\nexport const extra = 2;\n')).steps[0];
+  f.setDraftSettings({ explanationPrompt: 'Compare the previous and new behavior by method.' });
   await writeFile(join(f.root, 'source.ts'), 'later worktree content\n');
   f.setRun(async input => {
+    assert.match(input.prompt, /Compare the previous and new behavior by method/);
     assert.match(input.prompt, /value = 5/); assert.match(input.prompt, /value = 1/); assert.doesNotMatch(input.prompt, /later worktree content/);
     return answer(input);
   });

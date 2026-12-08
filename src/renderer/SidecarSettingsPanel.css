@@ -28,7 +28,8 @@
   .sidecar-function-header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; min-width: 0; }
   .sidecar-function-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-left: auto; }
   .sidecar-function-text { flex: 1 1 180px; min-width: 0; }
-  .sidecar-function-text strong { display: block; font-size: 12px; font-weight: 550; line-height: 1.5; }
+  .sidecar-function-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .sidecar-function-title strong, .sidecar-function-title > label { font-size: 12px; font-weight: 550; line-height: 1.5; }
   .sidecar-function-text small { display: block; margin-top: 2px; font-size: 10px; line-height: 1.55; color: var(--color-secondary); }
   .sidecar-function-tier { flex: 0 0 auto; }
   .sidecar-function-auto { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--color-secondary); cursor: pointer; white-space: nowrap; }

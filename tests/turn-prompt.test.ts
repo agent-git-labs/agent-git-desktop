@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildTurnPrompt } from '../src/main/turn-prompt';
 import { isDesktopPrompt } from '../src/main/conversation-titles';
+import { DEFAULT_DRAFT_SETTINGS } from '../src/shared/draft-settings';
 
 const request = 'Rename dream time to dreaming time.';
 
@@ -23,7 +24,20 @@ test('automatic explanations add one optional reminder with this turn\'s ID', ()
   const block = prompt.slice(0, prompt.indexOf('</agent-git-remind>'));
   assert.match(block, /Optionally, for the changes you judge worth explaining, save a concise Markdown explanation with agent_git\.diff_explanation_create, using turnId "turn-1" exactly/);
   assert.match(block, /Skip routine edits/);
+  assert.ok(block.includes(DEFAULT_DRAFT_SETTINGS.explanationPrompt));
   assert.equal(prompt.match(/agent_git\./g)?.length, 1, 'the reminder names the MCP tool once');
+});
+
+test('automatic explanations use the configured prompt without changing snapshot requirements', () => {
+  const explanationPrompt = 'Write in German.\nExplain resource cleanup and its limits.';
+  const prompt = buildTurnPrompt({ conversationId: 'project', request, explanationTurnId: 'turn-custom', explanationPrompt });
+  assert.ok(prompt.includes(JSON.stringify(explanationPrompt)));
+  assert.ok(!prompt.includes(DEFAULT_DRAFT_SETTINGS.explanationPrompt));
+  assert.match(prompt, /Do not call another model/);
+  assert.match(prompt, /do not use a HEAD-to-working diff/);
+  assert.ok(prompt.endsWith(request));
+  const disabled = buildTurnPrompt({ conversationId: 'project', request, explanationPrompt });
+  assert.doesNotMatch(disabled, /Write in German|diff_explanation_create/);
 });
 
 test('every injected part stays inside the reminder block and the request ends the prompt unchanged', () => {

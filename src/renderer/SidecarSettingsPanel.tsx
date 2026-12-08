@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { LoaderCircle, RefreshCw, ShieldCheck, Sparkles, Zap } from 'lucide-react';
+import { LoaderCircle, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Zap } from 'lucide-react';
 import type { AgentModel, HarnessId } from '../shared/types';
 import type { SidecarAction, SidecarProfile, SidecarProfileKey, SidecarProfiles, SidecarSettings, SidecarTier, SidecarUpdate } from '../shared/ai-types';
 import { AUTOMATIC_SIDECAR_ACTIONS, SIDECAR_ACTIONS, assignSidecarActions, resolveGuardrailProfile, sidecarTierFor } from '../shared/sidecar-settings';
 import type { DraftSettings } from '../shared/draft-settings';
-import { DraftSettingsPanel } from './DraftSettingsPanel';
+import { DraftSettingsPanel, type PromptControls } from './DraftSettingsPanel';
+import { HelpIconButton } from './HelpIconButton';
 import { ModelControls } from './ModelControls';
 import { useSidecarLabels } from './sidecar-labels';
 import './SidecarSettingsPanel.css';
@@ -59,54 +60,80 @@ function SidecarProfileCard({ harness, tier, profile, inherited = false, saving,
 }
 
 const actionPrompts: Partial<Record<SidecarAction, keyof DraftSettings>> = {
+  explanation: 'explanationPrompt',
   'commit-message': 'commitPrompt',
   'pr-description': 'prPrompt',
   'branch-name': 'branchPrompt',
 };
 
-function FunctionList({ profiles, update, repositoryPath }: { profiles: SidecarProfiles; update: (tier: SidecarTier, value: SidecarUpdate) => void; repositoryPath?: string }) {
+function FunctionRow({ action, profiles, update, promptControls }: {
+  action: SidecarAction; profiles: SidecarProfiles; update: (tier: SidecarTier, value: SidecarUpdate) => Promise<boolean>; promptControls: PromptControls | null;
+}) {
   const labels = useSidecarLabels();
+  const [resetting, setResetting] = useState(false), [resetError, setResetError] = useState(false);
+  const resetPending = useRef(false);
   const automatic = profiles.automatic ?? {};
-  const moveTo = (action: SidecarAction, target: SidecarTier) => {
+  const tier = sidecarTierFor(profiles, action), defaultTier = sidecarTierFor({ smart: {}, quick: {} }, action);
+  const prompt = actionPrompts[action], supportsAutomatic = AUTOMATIC_SIDECAR_ACTIONS.includes(action);
+  const targetActions = (target: SidecarTier) => SIDECAR_ACTIONS.filter(value => (value === action ? target : sidecarTierFor(profiles, value)) === target);
+  const moveTo = (target: SidecarTier) => {
     if (sidecarTierFor(profiles, action) === target) return;
-    const nextTier = (value: SidecarAction) => value === action ? target : sidecarTierFor(profiles, value);
-    const targetSet = SIDECAR_ACTIONS.filter(value => nextTier(value) === target);
-    update(target, { actions: targetSet });
+    void update(target, { actions: targetActions(target) });
   };
-  const toggleAutomatic = (action: SidecarAction, enabled: boolean) => {
-    const next = { ...automatic };
-    next[action] = enabled;
-    update('smart', { automatic: next });
+  const reset = async () => {
+    if (resetPending.current || (prompt && (!promptControls || promptControls.saving))) return;
+    resetPending.current = true; setResetting(true); setResetError(false);
+    try {
+      const results = await Promise.all([
+        update(defaultTier, { actions: targetActions(defaultTier), ...(supportsAutomatic ? { automatic: { ...automatic, [action]: true } } : {}) }),
+        promptControls?.reset() ?? true,
+      ]);
+      setResetError(results.some(ok => !ok));
+    } finally { resetPending.current = false; setResetting(false); }
   };
+  const resetHelp = [labels.resetTier.replace('{model}', labels[defaultTier]), supportsAutomatic ? labels.resetAutomatic : '', promptControls?.resetHelp ?? ''].filter(Boolean).join(' ');
+  return <li className="sidecar-function" data-action={action}>
+    <div className="sidecar-function-header">
+      <div className="sidecar-function-text">
+        <div className="sidecar-function-title">
+          {prompt ? <label htmlFor={`draft-${prompt}`}>{labels.actions[action]}</label> : <strong>{labels.actions[action]}</strong>}
+        </div>
+        <small>{labels.actionHelp[action]}</small>
+      </div>
+      <div className="sidecar-function-controls">
+        <div className="segmented small sidecar-function-tier" role="group" aria-label={labels.actions[action]}>
+          <button type="button" disabled={resetting} className={tier === 'smart' ? 'chosen' : ''} aria-pressed={tier === 'smart'} onClick={() => moveTo('smart')}>{labels.smart}</button>
+          <button type="button" disabled={resetting} className={tier === 'quick' ? 'chosen' : ''} aria-pressed={tier === 'quick'} onClick={() => moveTo('quick')}>{labels.quick}</button>
+        </div>
+        {supportsAutomatic && <label className="sidecar-function-auto" title={labels.automaticHelp}>
+          <input type="checkbox" disabled={resetting} checked={automatic[action] === true} onChange={event => void update('smart', { automatic: { ...automatic, [action]: event.target.checked } })} />
+          <span>{labels.automatic}</span>
+        </label>}
+        <HelpIconButton label={labels.reset} help={resetHelp} part="sidecar-function-reset" busy={resetting} disabled={!!prompt && (!promptControls || promptControls.saving)} onMouseDown={event => event.preventDefault()} onClick={() => void reset()}>
+          {resetting ? <LoaderCircle size={14} className="spin" /> : <RotateCcw size={14} />}
+        </HelpIconButton>
+      </div>
+    </div>
+    {promptControls?.editor}
+    {resetError && <p className="sidecar-error" role="alert">{labels.resetFailed}</p>}
+  </li>;
+}
+
+function FunctionList({ harness, profiles, update, repositoryPath }: { harness: HarnessId; profiles: SidecarProfiles; update: (tier: SidecarTier, value: SidecarUpdate) => Promise<boolean>; repositoryPath?: string }) {
+  const labels = useSidecarLabels();
   return <div className="sidecar-functions" data-part="sidecar-functions">
     <h4>{labels.actionsLabel}</h4>
     <DraftSettingsPanel repositoryPath={repositoryPath}>{renderPrompt => <ul className="sidecar-function-list">
       {SIDECAR_ACTIONS.map(action => {
-        const tier = sidecarTierFor(profiles, action);
         const prompt = actionPrompts[action];
-        return <li key={action} className="sidecar-function" data-action={action}>
-          <div className="sidecar-function-header">
-            <div className="sidecar-function-text"><strong>{labels.actions[action]}</strong><small>{labels.actionHelp[action]}</small></div>
-            <div className="sidecar-function-controls">
-              <div className="segmented small sidecar-function-tier" role="group" aria-label={labels.actions[action]}>
-                <button type="button" className={tier === 'smart' ? 'chosen' : ''} aria-pressed={tier === 'smart'} onClick={() => moveTo(action, 'smart')}>{labels.smart}</button>
-                <button type="button" className={tier === 'quick' ? 'chosen' : ''} aria-pressed={tier === 'quick'} onClick={() => moveTo(action, 'quick')}>{labels.quick}</button>
-              </div>
-              {AUTOMATIC_SIDECAR_ACTIONS.includes(action) && <label className="sidecar-function-auto" title={labels.automaticHelp}>
-                <input type="checkbox" checked={automatic[action] === true} onChange={event => toggleAutomatic(action, event.target.checked)} />
-                <span>{labels.automatic}</span>
-              </label>}
-            </div>
-          </div>
-          {prompt && renderPrompt(prompt)}
-        </li>;
+        return <FunctionRow key={`${harness}:${action}`} action={action} profiles={profiles} update={update} promptControls={prompt ? renderPrompt(prompt) : null} />;
       })}
     </ul>}</DraftSettingsPanel>
     <p className="sidecar-function-help">{labels.exclusiveHelp} {labels.automaticHelp}</p>
   </div>;
 }
 
-interface PendingUpdate { harness: HarnessId; tier: SidecarProfileKey; value: SidecarUpdate }
+interface PendingUpdate { harness: HarnessId; tier: SidecarProfileKey; value: SidecarUpdate; complete: (ok: boolean) => void }
 function applyUpdate(settings: SidecarSettings, { harness, tier, value }: PendingUpdate): SidecarSettings {
   const { actions, automatic, inherit, ...profile } = value;
   const profiles = settings[harness];
@@ -170,24 +197,27 @@ export function SidecarSettingsPanel({ currentHarness = 'codex', section = 'all'
     try {
       while (pending.current.length) {
         const item = pending.current[0], atVersion = version.current;
+        let ok = false;
         if (alive.current) setErrors(current => ({ ...current, [`${item.harness}:${item.tier}`]: '' }));
         try {
           const next = await window.desktop.sidecar.write(item.harness, item.tier, item.value);
           // A newer settings event takes precedence over an older request response.
           if (atVersion === version.current) { ++version.current; confirmed.current = next; }
+          ok = true;
         } catch (cause) {
           if (alive.current) setErrors(current => ({ ...current, [`${item.harness}:${item.tier}`]: cause instanceof Error ? cause.message : String(cause) }));
         }
-        pending.current.shift(); publish();
+        pending.current.shift(); publish(); item.complete(ok);
       }
     } finally { draining.current = false; }
   };
   const update = (tier: SidecarProfileKey, value: SidecarUpdate) => {
-    if (!confirmed.current) return;
+    if (!confirmed.current) return Promise.resolve(false);
     ++edits.current;
-    pending.current.push({ harness, tier, value });
+    const result = new Promise<boolean>(complete => pending.current.push({ harness, tier, value, complete }));
     setErrors(current => ({ ...current, [`${harness}:${tier}`]: '' }));
     publish(); void trackSettingsWrite(drain());
+    return result;
   };
   return <div className="sidecar-settings" data-part="sidecar-settings">
     {section === 'all' && <p className="sidecar-settings-help">{labels.help}</p>}
@@ -205,7 +235,7 @@ export function SidecarSettingsPanel({ currentHarness = 'codex', section = 'all'
         <div className="sidecar-profiles-grid">
           {(['smart', 'quick'] as const).map(tier => <SidecarProfileCard key={tier} harness={harness} tier={tier} profile={settings[harness][tier]} saving={!!saving[`${harness}:${tier}`]} error={errors[`${harness}:${tier}`] ?? ''} update={update} />)}
         </div>
-        <FunctionList profiles={settings[harness]} update={update} repositoryPath={repositoryPath} />
+        <FunctionList harness={harness} profiles={settings[harness]} update={update} repositoryPath={repositoryPath} />
       </>}
     </div>
   </div>;

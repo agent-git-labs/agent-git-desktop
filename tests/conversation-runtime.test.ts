@@ -10,6 +10,7 @@ import type { WorkspaceConversations } from '../src/main/workspace-conversations
 import type { PreferencesStore } from '../src/main/preferences';
 import type { AgentEvent, ApprovalRequest, CodexThreadHistory, HarnessId } from '../src/shared/types';
 import { conversationTitle } from '../src/main/conversation-titles';
+import { DEFAULT_DRAFT_SETTINGS } from '../src/shared/draft-settings';
 
 test('public request notifications update in place without exporting secret prompts or implying approval', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'agent-git-public-requests-'));
@@ -92,7 +93,14 @@ test('DF-038: main turns persist the original request before either provider rec
     } as unknown as WorkspaceConversations;
     let finish!: () => void;
     const idle = new Promise<void>(resolve => { finish = resolve; });
-    const runtime = new ConversationRuntime({ conversations, preferences: { sidecarSettings: { codex: {}, claude: {} } } as PreferencesStore, policy, desktopMcp: () => ({ command: 'node', args: [], env: {} }), emit: () => {}, idle: finish });
+    const preferences = {
+      sidecarSettings: { codex: { automatic: { explanation: true } }, claude: { automatic: { explanation: true } } },
+      getDraftSettings: (repositoryPath: string) => {
+        assert.equal(repositoryPath, context.repositoryPath);
+        return { ...DEFAULT_DRAFT_SETTINGS, explanationPrompt: `Explain ${harness} project changes by method.` };
+      },
+    } as unknown as PreferencesStore;
+    const runtime = new ConversationRuntime({ conversations, preferences, policy, desktopMcp: () => ({ command: 'node', args: [], env: {} }), emit: () => {}, idle: finish });
     t.after(() => runtime.dispose());
     Object.defineProperty(runtime.currentHarness(), 'run', { value: async (_cwd: string, prompt: string) => {
       calls.push('run');
@@ -102,6 +110,7 @@ test('DF-038: main turns persist the original request before either provider rec
       assert.equal(history.thread.title, request.replace(/\n/g, ' ').slice(0, 120));
       assert.match(prompt, /Conversation ID:/);
       assert.match(prompt, /Read the attached message/);
+      assert.ok(prompt.includes(`Explain ${harness} project changes by method.`));
       return { outcome: 'completed', text: '' };
     } });
     runtime.agentSession.start({ harness, prompt: request });

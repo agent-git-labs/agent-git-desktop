@@ -14,10 +14,12 @@ test('archive recovery is discoverable and cannot bypass desktop confirmation', 
 test('MCP accepts branch naming and scoped prompts, including explicit inheritance', () => {
   const input = { workspacePath: '/work/repository', kind: 'branch-name', utterance: 'Improve navigation' };
   assert.deepEqual(validateToolArguments('ai_generate', input), input);
-  const update = { draftSettings: { branchPrompt: 'Use a feature prefix.' }, projectDraftSettings: { commitPrompt: null, branchPrompt: 'Use the ticket number.' } };
+  const update = { draftSettings: { explanationPrompt: 'Explain the behavior by method.', branchPrompt: 'Use a feature prefix.' }, projectDraftSettings: { explanationPrompt: null, commitPrompt: null, branchPrompt: 'Use the ticket number.' } };
   assert.deepEqual(validateToolArguments('settings_write', update), update);
   for (const value of [false, 42, [], {}]) assert.throws(() => validateToolArguments('settings_write', { projectDraftSettings: { branchPrompt: value } }), /branchPrompt/);
   assert.throws(() => validateToolArguments('settings_write', { draftSettings: { branchPrompt: null } }), /branchPrompt/);
+  assert.throws(() => validateToolArguments('settings_write', { draftSettings: { explanationPrompt: null } }), /explanationPrompt/);
+  assert.throws(() => validateToolArguments('settings_write', { projectDraftSettings: { explanationPrompt: false } }), /explanationPrompt/);
 });
 
 test('the public tool catalog accepts complete desktop workflow arguments', () => {
