@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { DEFAULT_DRAFT_SETTINGS, isDraftPrompt, MAX_DRAFT_PROMPT, type DraftSettings, type DraftSettingsState } from '../shared/draft-settings';
 import { useI18n } from './i18n';
 import { trackSettingsWrite } from './pendingSettings';
@@ -6,7 +6,6 @@ import './DraftSettingsPanel.css';
 
 const copy = {
   en: {
-    title: 'Sidecar writing prompts',
     help: 'Set the language and style for commit messages, PR drafts, and branch names. Codex and Claude Code share these prompts. Changes are saved when you leave a field and apply to the next request.',
     commitPrompt: 'Commit message prompt', prPrompt: 'PR title and description prompt', branchPrompt: 'Branch name prompt', reset: 'Restore default',
     global: 'Global', project: 'Project', scope: 'Prompt scope', globalHelp: 'Global prompts apply to every project unless a project overrides them.', projectHelp: 'Project prompts override Global for this project only. Fields without an override follow Global automatically.',
@@ -15,7 +14,6 @@ const copy = {
     invalid: 'Enter a prompt of at most 12,000 characters without null bytes.',
   },
   'zh-CN': {
-    title: 'Sidecar 生成提示词',
     help: '设置 commit message、PR 草稿和分支名称的语言与风格。Codex 和 Claude Code 共用。离开输入框时自动保存，对下一次生成生效。',
     commitPrompt: 'Commit message 提示词', prPrompt: 'PR 标题与描述提示词', branchPrompt: '分支命名提示词', reset: '恢复默认',
     global: 'Global', project: 'Project', scope: '提示词范围', globalHelp: 'Global 提示词适用于所有项目；项目可单独覆盖。', projectHelp: 'Project 提示词仅覆盖当前项目。未覆盖的字段会自动跟随 Global。',
@@ -24,7 +22,6 @@ const copy = {
     invalid: '请输入不超过 12,000 个字符的提示词，且不包含空字符。',
   },
   de: {
-    title: 'Sidecar-Schreibanweisungen',
     help: 'Lege Sprache und Stil für Commit-Nachrichten, PR-Entwürfe und Branch-Namen fest. Codex und Claude Code verwenden dieselben Anweisungen. Änderungen werden beim Verlassen des Feldes gespeichert und gelten für die nächste Anfrage.',
     commitPrompt: 'Anweisung für Commit-Nachrichten', prPrompt: 'Anweisung für PR-Titel und -Beschreibungen', branchPrompt: 'Anweisung für Branch-Namen', reset: 'Standard wiederherstellen',
     global: 'Global', project: 'Projekt', scope: 'Geltungsbereich', globalHelp: 'Globale Anweisungen gelten für alle Projekte, sofern ein Projekt sie nicht überschreibt.', projectHelp: 'Projektanweisungen überschreiben die globalen Werte nur für dieses Projekt. Nicht überschriebene Felder folgen automatisch den globalen Werten.',
@@ -36,23 +33,26 @@ const copy = {
 type Field = keyof DraftSettings;
 type Scope = 'global' | 'project';
 const fields: Field[] = ['commitPrompt', 'prPrompt', 'branchPrompt'];
+type RenderPromptFields = (renderPrompt: (field: Field) => ReactNode) => ReactNode;
 
-export function DraftSettingsPanel({ repositoryPath }: { repositoryPath?: string }) {
+export function DraftSettingsPanel({ repositoryPath, children }: { repositoryPath?: string; children: RenderPromptFields }) {
   const { locale } = useI18n(), labels = copy[locale];
   const [scope, setScope] = useState<Scope>('global');
   const activeScope = repositoryPath ? scope : 'global';
-  return <section className="draft-settings" data-part="draft-settings" aria-labelledby="draft-settings-title">
-    <h3 id="draft-settings-title">{labels.title}</h3>
-    <p className="subtle">{labels.help}</p>
-    <div className="segmented small draft-settings-scope" role="group" aria-label={labels.scope}>
-      {(['global', 'project'] as const).map(value => <button key={value} type="button" className={activeScope === value ? 'chosen' : ''} aria-pressed={activeScope === value} disabled={value === 'project' && !repositoryPath} onClick={() => setScope(value)}>{labels[value]}</button>)}
+  return <section className="draft-settings" data-part="draft-settings" aria-label={labels.scope}>
+    <div className="draft-settings-toolbar">
+      <span className="field-label">{labels.scope}</span>
+      <div className="segmented small draft-settings-scope" role="group" aria-label={labels.scope}>
+        {(['global', 'project'] as const).map(value => <button key={value} type="button" className={activeScope === value ? 'chosen' : ''} aria-pressed={activeScope === value} disabled={value === 'project' && !repositoryPath} onClick={() => setScope(value)}>{labels[value]}</button>)}
+      </div>
     </div>
     <p className="subtle">{activeScope === 'global' ? labels.globalHelp : labels.projectHelp}</p>
-    <DraftScopeFields key={`${activeScope}:${repositoryPath ?? ''}`} scope={activeScope} repositoryPath={repositoryPath} />
+    <DraftScopeFields key={`${activeScope}:${repositoryPath ?? ''}`} scope={activeScope} repositoryPath={repositoryPath}>{children}</DraftScopeFields>
+    <p className="subtle draft-settings-help">{labels.help}</p>
   </section>;
 }
 
-function DraftScopeFields({ scope, repositoryPath }: { scope: Scope; repositoryPath?: string }) {
+function DraftScopeFields({ scope, repositoryPath, children }: { scope: Scope; repositoryPath?: string; children: RenderPromptFields }) {
   const { locale } = useI18n(), labels = copy[locale];
   const [settings, setSettings] = useState<DraftSettings>();
   const [overrides, setOverrides] = useState<Partial<DraftSettings>>({});
@@ -141,7 +141,7 @@ function DraftScopeFields({ scope, repositoryPath }: { scope: Scope; repositoryP
   return <div data-prompt-scope={scope}>
     {!settings && !errors.load && <p role="status">{labels.loading}</p>}
     {errors.load && <p role="alert">{errors.load} <button className="text-button" onClick={() => setReload(value => value + 1)}>{labels.retry}</button></p>}
-    {settings && fields.map(key => <div key={key}>
+    {children(key => settings && <div className="draft-settings-field" key={key}>
       <div className="draft-settings-heading">
         <label className="field-label" htmlFor={`draft-${key}`}>{labels[key]}</label>
         <button type="button" className="text-button" disabled={saving[key] || (scope === 'project' && !Object.hasOwn(overrides, key) && !dirty.current.has(key))} onMouseDown={event => event.preventDefault()} onClick={() => {

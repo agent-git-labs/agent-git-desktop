@@ -23,9 +23,11 @@
   .sidecar-functions { margin-top: 18px; }
   .sidecar-functions h4 { font-size: 12px; font-weight: 600; margin: 0 0 10px; }
   .sidecar-function-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius); overflow: hidden; }
-  .sidecar-function { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-top: 1px solid var(--color-border-subtle); min-width: 0; }
+  .sidecar-function { display: flex; flex-direction: column; gap: 12px; padding: 11px 14px; border-top: 1px solid var(--color-border-subtle); min-width: 0; }
   .sidecar-function:first-child { border-top: 0; }
-  .sidecar-function-text { flex: 1; min-width: 0; }
+  .sidecar-function-header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; min-width: 0; }
+  .sidecar-function-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-left: auto; }
+  .sidecar-function-text { flex: 1 1 180px; min-width: 0; }
   .sidecar-function-text strong { display: block; font-size: 12px; font-weight: 550; line-height: 1.5; }
   .sidecar-function-text small { display: block; margin-top: 2px; font-size: 10px; line-height: 1.55; color: var(--color-secondary); }
   .sidecar-function-tier { flex: 0 0 auto; }

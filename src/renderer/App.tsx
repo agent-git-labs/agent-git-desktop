@@ -13,7 +13,6 @@ import { MarkdownMessage } from './MarkdownMessage';
 import { resolveMessageLink } from './markdownLinks';
 import { CodeSnippetAttachments } from './CodeSnippetAttachments';
 import { SidecarSettingsPanel } from './SidecarSettingsPanel';
-import { DraftSettingsPanel } from './DraftSettingsPanel';
 import { useSidecarLabels } from './sidecar-labels';
 import { useAiLabels } from './ai-labels';
 import { AiDraftButton } from './AiDraftButton';
@@ -1562,7 +1561,7 @@ export default function App() {
         </div>
         <div className="sheet-footer settings-general-footer"><span className="subtle">{t('ui.settings.savedAutomatically')}</span><button className="button" onClick={() => setModal(null)}>{t('ui.settings.done')}</button></div>
       </> : settingsTab === 'sidecar' ? <>
-        <div id="settings-sidecar" role="tabpanel" aria-labelledby="settings-sidecar-tab"><SidecarSettingsPanel currentHarness={harness} /><DraftSettingsPanel repositoryPath={repositoryRoot} /></div>
+        <div id="settings-sidecar" role="tabpanel" aria-labelledby="settings-sidecar-tab"><SidecarSettingsPanel currentHarness={harness} repositoryPath={repositoryRoot} /></div>
         <div className="sheet-footer settings-general-footer"><span className="subtle">{sidecarLabels.saved}</span><button className="button" onClick={() => setModal(null)}>{t('ui.settings.done')}</button></div>
       </> : settingsTab === 'appearance' ? <>
         <div id="settings-appearance" className="appearance-content" role="tabpanel" aria-labelledby="settings-appearance-tab" data-part="settings-appearance"><label className="field-label">{t('ui.appearance.label')}</label><div className="appearance-modes">{([{ mode: 'system', label: t('ui.appearance.system'), icon: Monitor }, { mode: 'light', label: t('ui.appearance.light'), icon: Sun }, { mode: 'dark', label: t('ui.appearance.dark'), icon: Moon }] as const).map(({ mode, label, icon: Icon }) => <button key={mode} className={themeDraft.mode === mode ? 'appearance-option active' : 'appearance-option'} onClick={() => setThemeDraft({ ...themeDraft, mode })}><Icon size={22} /><span>{label}</span>{themeDraft.mode === mode && <Check size={13} className="appearance-check" />}</button>)}</div><div className="css-heading"><div><label htmlFor="custom-css" className="field-label">{t('ui.appearance.css')}</label><p>{t('ui.appearance.cssHelp')}</p></div><button className="button compact" onClick={() => void changeTheme(() => api.loadCustomCss(), 'ui.appearance.loadCss')}><FolderOpen size={13} />{t('ui.appearance.loadCssFile')}</button></div><textarea id="custom-css" className="css-editor" spellCheck={false} value={themeDraft.customCss} placeholder={exampleCss} onChange={event => setThemeDraft({ ...themeDraft, customCss: event.target.value, customCssPath: undefined })} />{themeDraft.customCssPath && <p className="subtle css-path">{themeDraft.customCssPath}</p>}<div className="css-reference"><code>--color-accent</code><code>--font-size-code</code><code>--sidebar-width</code><code>[data-part="chat"]</code><code>[data-part="step-card"]</code></div></div>

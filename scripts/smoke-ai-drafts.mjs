@@ -282,7 +282,7 @@ try {
   await commitPrompt.fill('使用中文，首行简洁。'); await prPrompt.focus();
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('draft-settings-fixture')).commitPrompt === '使用中文，首行简洁。');
   await prPrompt.fill('Write the PR title in Chinese and include a validation section.');
-  await writing.getByRole('heading').click();
+  await dialog.getByRole('heading', { name: 'Settings', exact: true }).click();
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('draft-settings-fixture')).prPrompt.startsWith('Write the PR title in Chinese'));
   assert.equal(await page.evaluate(() => window.aiDraftTest.draftWrites.length), 2);
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
@@ -314,8 +314,8 @@ try {
   await page.waitForFunction(() => document.querySelector('#draft-commitPrompt').value === 'Latest external commit prompt.');
   assert.equal(await prPrompt.inputValue(), 'Latest external PR prompt.');
   await page.evaluate(() => window.aiDraftTest.emit({ type: 'settings-changed', language: { preference: 'zh-CN', resolved: 'zh-CN' } }));
-  await writing.getByRole('heading', { name: 'Sidecar 生成提示词', exact: true }).waitFor();
-  await writing.scrollIntoViewIfNeeded();
+  await writing.getByRole('group', { name: '提示词范围', exact: true }).waitFor();
+  await writing.locator('[data-action="commit-message"]').scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'artifacts/draft-writing-settings.png' });
   assert.deepEqual(errors, []); assert.deepEqual(externalRequests, []);
   console.log(JSON.stringify({ ok: true, mockedOnly: true, stepSummaryAndTitle: true, conversationTitle: true, persistedMetadata: true, commitDraftOnly: true, prDraftOnly: true, explicitPrBase: true, humanEditsPreserved: true, lateClosedDialogDraftsDiscarded: true, changedPrBaseDiscardsDraft: true, prErrorsInDialog: true, transportErrorsCleaned: true, prErrorRetryAndReopen: true, noMainChatTurn: true, configurableWritingPrompts: true, persistedDraftSettings: true, draftSettingsRetryAndReset: true, lateSettingsResponsesDiscarded: true }));
