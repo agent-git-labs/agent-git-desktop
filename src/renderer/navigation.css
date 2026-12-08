@@ -1,6 +1,12 @@
 .conversation-picker .conversation-runtime-status { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; }
 
 @layer components {
+  .conversation-archive-banner { display: flex; align-items: center; flex: 0 0 auto; gap: 12px; padding: 10px 16px; background: var(--color-accent-soft); border-bottom: 1px solid var(--color-border); font-size: 11px; }
+  .conversation-archive-banner > svg { flex-shrink: 0; }
+  .conversation-archive-banner > div { flex: 1; min-width: 0; }
+  .conversation-archive-banner p { margin: 3px 0 0; color: var(--color-secondary); }
+  .conversation-archive-banner > button { flex-shrink: 0; }
+  .conversation-archive-badge { color: var(--color-accent); font-weight: 600; }
   .conversation-runtime-status.is-running { color: var(--color-accent); }
   .conversation-runtime-status.needs-approval { color: var(--color-warning, #b26a00); }
   .conversation-runtime-status.is-queued { color: var(--color-tertiary); }

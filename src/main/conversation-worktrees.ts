@@ -3,7 +3,7 @@ import { conversationStorageKey } from './conversation-storage';
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { runCommand } from './process';
-import type { HarnessId } from '../shared/types';
+import type { ConversationArchive, HarnessId } from '../shared/types';
 
 export interface ConversationWorktree {
   /** Stable local conversation identifier; retained after a harness assigns a session ID. */
@@ -27,6 +27,9 @@ export interface ConversationWorktree {
   pending?: boolean;
   directory?: string;
   fork?: { conversationId: string; stepId: string; title: string; historyRewound?: boolean };
+  archived?: ConversationArchive;
+  /** A confirmed archive still needs a replacement conversation at this exact checkout. */
+  headRecoveryPending?: { branch: string; head: string; replacementId: string };
 }
 
 interface Registry {
@@ -64,6 +67,8 @@ export class ConversationWorktrees {
       for (const record of parsed.records) {
         if (!record || ![record.id, record.repositoryPath, record.worktreePath, record.branch, record.worktreeBranch, record.createdAt, record.updatedAt].every(validText) ||
           !isAbsolute(record.repositoryPath) || !isAbsolute(record.worktreePath) || (record.ref !== undefined && (!validText(record.ref) || !record.ref.startsWith('refs/'))) || (record.threadId !== undefined && !validText(record.threadId)) || (record.harness !== undefined && !['codex', 'claude'].includes(record.harness)) || (record.stepScope !== undefined && !validText(record.stepScope)) || (record.nativeThreads !== undefined && (!record.nativeThreads || Object.values(record.nativeThreads).some(id => id !== undefined && !validText(id))))) throw new Error('Invalid conversation worktree record.');
+        if (record.archived !== undefined && (!record.archived || record.archived.reason !== 'head-changed' || !validText(record.archived.archivedAt) || typeof record.archived.previousHead !== 'string' || typeof record.archived.currentHead !== 'string')) throw new Error('Invalid conversation archive record.');
+        if (record.headRecoveryPending !== undefined && (!record.archived || !record.headRecoveryPending || !validText(record.headRecoveryPending.branch) || typeof record.headRecoveryPending.head !== 'string' || !validText(record.headRecoveryPending.replacementId))) throw new Error('Invalid pending conversation recovery.');
         record.harness ??= 'codex';
         if (!record.stepScope) { record.stepScope = record.threadId ?? record.id; migrated = true; }
         // threadId predates provider switching. Bind it exactly once to the
@@ -140,7 +145,7 @@ export class ConversationWorktrees {
   }
 
   latest(repositoryPath: string, branch: string, options: { ref?: string; allowLegacy?: boolean } = {}): Promise<ConversationWorktree | undefined> {
-    return this.serial(async () => structuredClone(this.data.records.filter(record => record.repositoryPath === repositoryPath && record.branch === branch && !record.pending && (options.ref === undefined || record.ref === options.ref || (options.allowLegacy && record.ref === undefined))).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]));
+    return this.serial(async () => structuredClone(this.data.records.filter(record => record.repositoryPath === repositoryPath && record.branch === branch && !record.pending && !record.archived && (options.ref === undefined || record.ref === options.ref || (options.allowLegacy && record.ref === undefined))).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]));
   }
 
   private async resolveBranch(repositoryPath: string, branch: string): Promise<string> {
@@ -243,15 +248,27 @@ export class ConversationWorktrees {
     });
   }
 
-  select(repositoryPath: string, id: string): Promise<ConversationWorktree> {
+  select(repositoryPath: string, id: string, completeHeadRecovery?: { sourceIds: string[]; branch: string; head: string }): Promise<ConversationWorktree> {
     return this.serial(async () => {
       const record = this.match(repositoryPath, id);
       if (!record) throw new Error('The conversation does not belong to this repository.');
       if (await this.openRepository(record.worktreePath) !== repositoryPath) throw new Error('The conversation worktree is unavailable.');
       const branch = await this.git(record.worktreePath, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => '');
-      if (branch !== record.worktreeBranch) throw new Error('The conversation worktree branch was changed outside the app. Restore its working branch before continuing.');
+      if (!record.archived && branch !== record.worktreeBranch) throw new Error('The conversation worktree branch was changed outside the app. Restore its working branch before continuing.');
       const selected = { ...record, pending: false, updatedAt: this.timestamp() };
-      await this.persist({ ...this.data, records: this.data.records.map(item => item === record ? selected : item), selected: { ...this.data.selected, [repositoryPath]: record.id } });
+      const completed = new Set<ConversationWorktree>();
+      for (const sourceId of completeHeadRecovery?.sourceIds ?? []) {
+        const source = this.match(repositoryPath, sourceId), recovery = source?.headRecoveryPending;
+        if (!source || source === record || !source.archived || recovery?.replacementId !== record.id || recovery.head !== completeHeadRecovery!.head || recovery.branch !== completeHeadRecovery!.branch) throw new Error('The pending conversation recovery changed.');
+        completed.add(source);
+      }
+      // Publishing the replacement and clearing its source markers is one registry write.
+      await this.persist({ ...this.data, records: this.data.records.map(item => {
+        if (item === record) return selected;
+        if (!completed.has(item)) return item;
+        const { headRecoveryPending: _pending, ...archived } = item;
+        return { ...archived, updatedAt: selected.updatedAt };
+      }), selected: { ...this.data.selected, [repositoryPath]: record.id } });
       return structuredClone(selected);
     });
   }
@@ -279,7 +296,7 @@ export class ConversationWorktrees {
     });
   }
 
-  update(repositoryPath: string, id: string, changes: Pick<ConversationWorktree, 'fork' | 'threadId' | 'title' | 'harness' | 'nativeThreads' | 'stepScope'>): Promise<ConversationWorktree> {
+  update(repositoryPath: string, id: string, changes: Pick<ConversationWorktree, 'fork' | 'threadId' | 'title' | 'harness' | 'nativeThreads' | 'stepScope' | 'archived' | 'headRecoveryPending'>): Promise<ConversationWorktree> {
     return this.serial(async () => {
       const record = this.match(repositoryPath, id); if (!record) throw new Error('Conversation not found.');
       if (changes.harness !== undefined && !['codex', 'claude'].includes(changes.harness)) throw new Error('Invalid conversation harness.');

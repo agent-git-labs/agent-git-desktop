@@ -348,6 +348,7 @@ export class AiActions {
     }
   }
   private async writeStore(capture: Capture, store: ExplanationStore) {
+    capture.repository.assertWritable();
     this.assertCurrent(capture);
     const contents = JSON.stringify(store, null, 2);
     if (Buffer.byteLength(contents) > MAX_STORE) throw new Error('The explanation history has reached its size limit.');
@@ -355,6 +356,7 @@ export class AiActions {
     const file = join(capture.context.directory, 'explanations.json'), temporary = `${file}.${randomUUID()}.tmp`;
     try {
       await writeFile(temporary, contents, { mode: 0o600, flag: 'wx' }); this.assertCurrent(capture);
+      capture.repository.assertWritable();
       await rename(temporary, file);
     } finally { await rm(temporary, { force: true }); }
   }

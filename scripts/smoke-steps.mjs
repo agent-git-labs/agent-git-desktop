@@ -36,7 +36,7 @@ try {
     const emit = event => { for (const listener of listeners) listener(event); };
     let selected = localStorage.getItem('step-smoke-selected') ?? 'thread-a';
     const history = () => selected.startsWith('draft:') ? null : { thread: threads.find(thread => thread.id === selected), messages: [], notifications: [] };
-    window.stepTest = { calls, repository, files, emit, view: null, complete: null, failSave: false,
+    window.stepTest = { calls, repository, files, threads, emit, view: null, complete: null, failSave: false,
       signing: { enabled: true, format: 'ssh', key: '', program: 'ssh-keygen', hasDefaultKeyCommand: false }, failSigningRead: false, deferSigningRead: false,
       addExternal: () => {
       const step = makeStep('external', selected, 'outside.txt'); step.source = 'external'; step.actor = 'human'; step.title = 'External file changes';
@@ -378,8 +378,10 @@ try {
   assert.equal(await page.locator('[data-step-id="commit:committed-a"] [data-part="step-discard"]').count(), 0);
   const undoCalls = () => page.evaluate(() => window.stepTest.calls.filter(call => call.method === 'undo'));
   await page.evaluate(() => window.stepTest.emit({ type: 'state', state: { phase: 'running', canSteer: true, queue: [] } }));
+  await page.waitForFunction(() => document.querySelector('[data-step-id="a-three"] [data-part="step-revert"]').disabled);
   assert.equal(await aiStep.locator('[data-part="step-revert"]').isDisabled(), true);
   await page.evaluate(() => window.stepTest.emit({ type: 'state', state: { phase: 'idle', canSteer: false, queue: [{ id: 'queued', request: { prompt: 'Queued work' }, createdAt: new Date().toISOString() }] } }));
+  await page.waitForFunction(() => document.querySelector('[data-step-id="a-three"] [data-part="step-revert"]').disabled);
   assert.equal(await aiStep.locator('[data-part="step-revert"]').isDisabled(), true);
   await page.evaluate(() => window.stepTest.emit({ type: 'state', state: { phase: 'idle', canSteer: false, queue: [] } }));
 
@@ -415,11 +417,58 @@ try {
   assert.equal(actionFits, true, 'Undo actions must remain inside the visible timeline.');
   await page.screenshot({ path: 'artifacts/step-undo-actions.png' });
 
+  // An archive event may reach an already open window; every mutation control must become read-only.
+  await closeAllFiles();
+  await page.evaluate(() => {
+    const archive = { archivedAt: '2026-12-08T12:00:00Z', reason: 'head-changed', previousHead: 'base', currentHead: 'rewritten' };
+    window.stepTest.repository.archived = archive;
+    for (const thread of window.stepTest.threads) thread.archived = archive;
+    window.desktop.ai = { generate: async () => { window.stepTest.calls.push({ method: 'ai.generate' }); return {}; } };
+    window.stepTest.emit({ type: 'repository', repository: structuredClone(window.stepTest.repository) });
+    window.stepTest.emit({ type: 'settings-changed', sidecar: { codex: { automatic: { 'step-summary': true, 'conversation-title': true } } } });
+  });
+  await page.locator('[data-part="archive-banner"]').getByText('Archived · Read only', { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-part="commit-open"]').isDisabled(), true);
+  assert.equal(await externalStep.locator('[data-part="step-revert"]').isDisabled(), true);
+  assert.equal(await externalStep.locator('[data-part="step-discard"]').isDisabled(), true);
+  assert.equal(await externalStep.locator('[data-part="step-fork"] button').isDisabled(), true);
+  assert.equal(await externalStep.locator('.step-extra-actions button').first().isDisabled(), true);
+  await externalStep.locator('.step-title-button').click();
+  assert.equal(await page.getByRole('dialog').getByRole('button', { name: 'Rename Step', exact: true }).isDisabled(), true);
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).last().click();
+  await aiStep.locator('.step-card-meta').click();
+  await page.waitForFunction(() => window.stepTest.calls.some(call => call.method === 'diff' && call.ids.includes('a-three')));
+  assert.equal(await page.getByRole('combobox', { name: 'Select agent harness', exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole('textbox', { name: 'Task for the agent', exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole('button', { name: 'Send task', exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole('button', { name: 'Rename conversation', exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole('button', { name: 'New conversation', exact: true }).isEnabled(), true);
+  assert.equal(await page.locator('.repository-switcher').isEnabled(), true);
+  await page.getByRole('button', { name: 'Conversations', exact: true }).click();
+  await page.locator('[data-part="conversation-list"]').getByText('Archived', { exact: true }).first().waitFor();
+  assert.equal(await page.locator('[data-part="conversation-list"] .conversation-option').first().isEnabled(), true);
+  await page.getByRole('button', { name: 'Conversations', exact: true }).click();
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  await page.getByRole('textbox', { name: 'File contents', exact: true }).waitFor();
+  const mutationsBeforeTyping = await page.evaluate(() => window.stepTest.calls.filter(call => call.method === 'save').length);
+  await page.getByRole('textbox', { name: 'File contents', exact: true }).focus();
+  const archivedText = await page.locator('.monaco-host .view-lines').innerText();
+  await page.keyboard.insertText('Must remain read only');
+  assert.equal(await page.locator('.monaco-host .view-lines').innerText(), archivedText);
+  assert.equal(await page.evaluate(() => window.stepTest.view.dirty), false);
+  assert.equal(await page.evaluate(() => window.stepTest.calls.filter(call => call.method === 'save').length), mutationsBeforeTyping);
+  await page.evaluate(() => window.stepTest.emit({ type: 'state', state: { phase: 'running', canSteer: true, queue: [] } }));
+  await page.waitForFunction(() => document.querySelector('[data-part="composer"] .send-button.stop'));
+  await page.evaluate(() => window.stepTest.emit({ type: 'state', state: { phase: 'idle', canSteer: false, queue: [] } }));
+  await page.waitForFunction(() => !document.querySelector('[data-part="composer"] .send-button.stop'));
+  assert.equal(await page.evaluate(() => window.stepTest.calls.filter(call => call.method === 'ai.generate').length), 0, 'Archived conversations never run automatic Step or title drafts.');
+  await page.screenshot({ path: 'artifacts/step-archive-read-only.png' });
+
   await closeAllFiles();
   await page.getByRole('button', { name: 'New conversation', exact: true }).click();
   await page.waitForFunction(() => document.querySelectorAll('[data-part="step-card"]').length === 0);
   await page.locator('.workspace-intro').waitFor();
   assert.equal(await page.locator('.workspace-intro button').count(), 0);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ ok: true, conversationSteps: true, selectedStepFiles: true, fileCommentNavigation: true, commentKeyboardNavigation: true, combinedStepComments: true, saveBeforeCommentNavigation: true, liveComments: true, externalStep: true, newConversationIsolation: true, unavailableSigningDisabled: true, perCommitSigning: true, signingDefaultsPreserved: true, signingReadGuard: true, overviewCommittedChanges: true, overviewMixedChanges: true, overviewNavigation: true, stepRevert: true, stepDiscard: true, undoFailure: true }));
+  console.log(JSON.stringify({ ok: true, conversationSteps: true, selectedStepFiles: true, fileCommentNavigation: true, commentKeyboardNavigation: true, combinedStepComments: true, saveBeforeCommentNavigation: true, liveComments: true, externalStep: true, newConversationIsolation: true, unavailableSigningDisabled: true, perCommitSigning: true, signingDefaultsPreserved: true, signingReadGuard: true, overviewCommittedChanges: true, overviewMixedChanges: true, overviewNavigation: true, stepRevert: true, stepDiscard: true, undoFailure: true, archiveReadOnly: true }));
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }

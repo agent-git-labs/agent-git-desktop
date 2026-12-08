@@ -14,8 +14,8 @@ import type { ApprovalTarget } from '../shared/approval-types';
 // its existing user-authorized behavior for targets that cannot be automatically evaluated.
 const MAX_EXTERNAL_TARGET_BYTES = 8_000;
 
-const navigation = new Set(['repository_open', 'repository_navigate', 'repository_clone', 'branch_create', 'branch_switch', 'branch_delete', 'conversation_new', 'conversation_select', 'conversation_fork', 'conversation_delete', 'pull_request_resolve']);
-const humanNavigation = new Set(['conversation_new', 'conversation_select', 'repository_open', 'repository_navigate', 'pull_request_resolve']);
+const navigation = new Set(['repository_open', 'repository_navigate', 'repository_clone', 'branch_create', 'branch_switch', 'branch_delete', 'conversation_new', 'conversation_select', 'conversation_recover', 'conversation_fork', 'conversation_delete', 'pull_request_resolve']);
+const humanNavigation = new Set(['conversation_new', 'conversation_select', 'conversation_recover', 'repository_open', 'repository_navigate', 'pull_request_resolve']);
 const idleTools = new Set([...navigation, 'step_create', 'diff_comment_generate', 'git_commit', 'git_operation', 'pull_request_create']);
 const discordConversationTools = new Set(['bridge_discord_connect', 'bridge_discord_status', 'bridge_discord_disconnect']);
 const liveTools = new Set(['desktop_state', 'desktop_capture', 'branch_list', 'conversation_list', 'conversation_read', 'step_list', 'step_select', 'step_navigate', 'step_summary_set', 'diff_read', 'diff_read_through', 'diff_comment_set', 'diff_explanation_create', 'file_read', 'file_open', 'memory_list', 'memory_read', 'memory_write', 'memory_delete', 'view_show', 'pull_request_list', 'file_list', 'file_preview', 'editor_tabs', 'editor_tab_select', 'editor_tab_close', 'editor_save', 'step_expand', 'conversation_search', 'conversation_rename', 'conversation_export', 'conversation_attach', 'pipeline_list', 'pipeline_read', 'pipeline_logs', 'pull_request_checks', 'secret_list', 'secret_set', 'secret_env_file']);
@@ -29,7 +29,7 @@ const windowTools = new Set(['desktop_windows', 'desktop_window_new', 'repositor
  * caller is therefore refused while the captured view is dirty, so no write happens without
  * confirmation; the trusted harness, whose own tool call is already CLI-confirmed, is unaffected.
  */
-const navigationMayPersist = new Set(['repository_open', 'repository_navigate', 'conversation_new', 'conversation_select', 'pull_request_resolve', 'step_select', 'step_navigate', 'agent_resolve_conflict', 'file_open', 'view_show']);
+const navigationMayPersist = new Set(['repository_open', 'repository_navigate', 'conversation_new', 'conversation_select', 'conversation_recover', 'pull_request_resolve', 'step_select', 'step_navigate', 'agent_resolve_conflict', 'file_open', 'view_show']);
 /**
  * Control-plane tools that drive or inspect the turn, approvals, and queue. They must stay
  * reachable even while a non-agent initialization holds `busy` with an idle agent phase, so a
@@ -54,6 +54,12 @@ const readOnlyTools = new Set(['bridge_discord_settings_read', 'bridge_discord_s
  * deadlock DF-017 warns against. `github_cli` is confirmed only when its intent is `write`.
  */
 const gatedMutations = new Set(['bridge_discord_settings_write', 'bridge_discord_connect', 'bridge_discord_disconnect', 'ai_generate', 'diff_explain', 'diff_explanation_add', 'diff_explanation_create', 'repository_clone', 'repository_forget', 'branch_create', 'branch_switch', 'branch_delete', 'pull_request_resolve', 'conversation_rename', 'conversation_export', 'conversation_attach', 'conversation_fork', 'conversation_delete', 'step_create', 'step_summary_set', 'diff_comment_set', 'diff_comment_generate', 'editor_tab_select', 'editor_tab_close', 'editor_save', 'git_commit', 'git_operation', 'pull_request_create', 'github_host_add', 'github_login_start', 'commit_signing_write', 'agent_settings_write', 'sidecar_settings_write', 'agent_harness_set', 'caffeine_set', 'bridge_configure', 'bridge_listen', 'bridge_remove', 'bridge_sync', 'bridge_send', 'bridge_import', 'memory_write', 'memory_delete', 'settings_write', 'secret_set', 'secret_env_file', 'file_write', 'bridge_edit', 'bridge_discord_channel_ensure']);
+
+/** Archived data may be inspected and copied, but cannot resume an editable timeline. */
+const archiveMutations = new Set(['ai_generate', 'diff_explain', 'diff_explanation_add', 'diff_explanation_create', 'branch_create', 'branch_delete', 'pull_request_resolve', 'conversation_rename', 'conversation_attach', 'conversation_fork', 'step_create', 'step_summary_set', 'diff_comment_set', 'diff_comment_generate', 'editor_save', 'git_commit', 'git_operation', 'pull_request_create', 'commit_signing_write', 'agent_harness_set', 'agent_send', 'agent_steer', 'agent_resolve_conflict', 'agent_rebase', 'bridge_import', 'secret_env_file']);
+export function assertArchiveMcpAccess(archived: unknown, name: string, args: Record<string, any>): void {
+  if (archived && (archiveMutations.has(name) || name === 'branch_switch' && args.mode === 'carry' || name === 'github_cli' && args.intent === 'write' || ['memory_write', 'memory_delete'].includes(name) && args.scope === 'conversation')) throw new Error(t('repo.archivedReadOnly'));
+}
 
 interface RouterDependencies {
   runtimes: ConversationRegistry;
@@ -86,10 +92,12 @@ export class DesktopMcpRouter {
     if (context?.workspacePath && args.workspacePath && context.workspacePath !== args.workspacePath) throw new Error(t('system.conversationChanged'));
     const expected = context?.workspacePath ?? args.workspacePath;
     const current = runtimes.current;
+    const checkArchive = () => assertArchiveMcpAccess(current?.conversations.repository.archived, name, args);
     const checkWorkspace = () => {
       if (!operationTools.has(name) && expected && expected !== runtimes.workspace.repository.currentPath) throw new Error(t('system.conversationChanged'));
     };
     checkWorkspace();
+    checkArchive();
     const trusted = this.deps.trusted(context);
     // Navigation whose renderer handler saves a dirty editor would persist text without
     // confirmation. An untrusted caller is refused while the captured view is dirty, matching the
@@ -108,6 +116,7 @@ export class DesktopMcpRouter {
       if (decision !== 'allow') throw new Error(t('system.approvalDeclined'));
       if (!runtimes.contains(current)) throw new Error(t('system.conversationChanged'));
       checkWorkspace();
+      checkArchive();
     }
     if (!current) {
       if (signal?.aborted) throw new Error(t('system.conversationChanged'));
@@ -129,6 +138,7 @@ export class DesktopMcpRouter {
     const run = async () => {
       stillValid();
       checkWorkspace();
+      checkArchive();
       const result = await execute(name, args, { noSaveNavigation: !trusted && navigationMayPersist.has(name) });
       if (context?.workspacePath && name === 'desktop_state' && result && typeof result === 'object') {
         return { ...result, operations: current.operations.list() };

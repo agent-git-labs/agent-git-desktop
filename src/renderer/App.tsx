@@ -47,6 +47,7 @@ import { AppIcon } from './AppIcon';
 import { EditorTabs } from './EditorTabs';
 import { QuickOpen } from './QuickOpen';
 import { useNavigationLabels } from './navigation-i18n';
+import { useArchiveLabels } from './archive-labels';
 import { useI18n } from './i18n';
 import { localeNames, locales, type LanguagePreference, type TranslationKey, type TranslationParams } from '../shared/i18n';
 import type { Actor, AgentEvent, AgentRequest, AgentState, AppInfo, BaseStatus, Branch, CodeSnippet, ConversationAttachment, DesktopViewCommand, DesktopViewState, EditorTab, FileDiff, FilePreview, InputSettings, PullRequest, Repository, Step, StorageMigrationInfo, ThemeSettings, WindowCache } from '../shared/types';
@@ -69,6 +70,7 @@ export default function App() {
   const sidecarLabels = useSidecarLabels();
   const { t, preference, setLanguage, formatDate, formatNumber } = useI18n();
   const navigation = useNavigationLabels();
+  const archiveLabels = useArchiveLabels();
   const aiLabels = useAiLabels();
   const [aiDraft, setAiDraft] = useState('');
   const [aiDraftError, setAiDraftError] = useState('');
@@ -221,10 +223,13 @@ export default function App() {
   const editorSave = useRef<Promise<boolean> | undefined>(undefined);
   const liveEditLine = useRef(1);
   const saveLiveNow = useRef<(force?: boolean) => void>(() => {});
+  const archived = !!repo?.archived;
+  const liveArchived = useRef(archived);
+  liveArchived.current = archived;
   const running = agentState.phase !== 'idle';
   const pendingPull = repo?.steps.find(step => step.pull && !step.commitSha);
   // Base-branch checks run while typing (at most every 30 s) so sending never waits on git network calls.
-  const baseCheck = useBaseStatus(workspacePath => api.baseStatus(workspacePath), repo?.path, prompt, !running && !pendingPull);
+  const baseCheck = useBaseStatus(workspacePath => api.baseStatus(workspacePath), repo?.path, prompt, !archived && !running && !pendingPull);
   const repositoryRoot = repo?.repositoryPath ?? repo?.path;
   const currentBranch = repo?.logicalBranch ?? repo?.branch;
   const currentBranchRef = repo?.logicalBranchRef;
@@ -238,7 +243,7 @@ export default function App() {
   const mainBranchAvailable = repo?.branches.some(branch => (!branch.remote && branch.name === 'main') || (branch.remote && branch.name === 'origin/main')) ?? false;
   const conversations = useConversations(repositoryRoot);
   const approvals = useApprovalSettings(repo?.path, repo?.localConversationId ?? conversations.scopeId);
-  const currentDraftScope = JSON.stringify([repo?.path, modal, selected]);
+  const currentDraftScope = JSON.stringify([repo?.path, repo?.archived, modal, selected]);
   draftScope.current = currentDraftScope;
   useEffect(() => { ++draftRequest.current; setAiDraft(''); setAiDraftError(''); }, [currentDraftScope]);
   useEffect(() => { ++prDialogVersion.current; setPrError(''); }, [repo?.path, modal]);
@@ -248,9 +253,11 @@ export default function App() {
   const idleWorkspaceBusy = agentState.phase === 'idle' && runtimeBusy;
   const locked = !windowCacheReady || running || idleWorkspaceBusy || !!busy || !!pendingFork || agentPending || conversations.loading || !!queuedEdit || !!branchSend;
   const workspaceLocked = locked || !!agentState.queue.length;
+  const mutationLocked = archived || locked;
+  const workspaceMutationLocked = archived || workspaceLocked;
   const projectOpeningLocked = !windowCacheReady || !!busy || !!pendingFork || conversationSelecting || !!branchSend;
   const conversationLocked = !windowCacheReady || !!busy || !!pendingFork || agentPending || conversations.loading || conversationSelecting || !!queuedEdit || !!branchSend;
-  const migrationLocked = conversationLocked || running || !!agentState.queue.length || !!approval;
+  const migrationLocked = archived || conversationLocked || running || !!agentState.queue.length || !!approval;
   const conversationSteps = conversations.ready ? repo?.steps.filter(step => step.conversationId === conversations.scopeId) ?? [] : [];
   liveConversationScope.current = conversations.scopeId;
   liveLocalConversationId.current = repo?.localConversationId ?? repo?.conversationId ?? '';
@@ -281,15 +288,15 @@ export default function App() {
   const commitSigningReady = !!commitSigning && commitSigning.workspacePath === repo?.path;
   const currentHarness = info?.harnesses.find(item => item.id === harness);
   const models = useAgentModels(!!repo && !!currentHarness?.installed, harness);
-  const conflictResolutionDisabled = workspaceLocked || !conversations.ready || models.loading || !currentHarness?.installed;
+  const conflictResolutionDisabled = workspaceMutationLocked || !conversations.ready || models.loading || !currentHarness?.installed;
   // Resolving a listed pull request moves to another conversation, so an agent running in this one does not block it.
-  const pullRequestResolutionDisabled = !!busy || !!pendingFork || agentPending || conversations.loading || conversationSelecting || !conversations.ready || models.loading || !currentHarness?.installed;
-  const branchCleanupDisabled = workspaceLocked || conversationSelecting || !conversations.ready || models.loading || !currentHarness?.installed;
+  const pullRequestResolutionDisabled = archived || !!busy || !!pendingFork || agentPending || conversations.loading || conversationSelecting || !conversations.ready || models.loading || !currentHarness?.installed;
+  const branchCleanupDisabled = workspaceMutationLocked || conversationSelecting || !conversations.ready || models.loading || !currentHarness?.installed;
   const resolvedTheme = theme.mode === 'system' ? systemDark ? 'dark' : 'light' : theme.mode;
   const fileKey = JSON.stringify([repo?.path, path, editorMode, selected]);
   const fileReady = loadedFile === fileKey;
   const pullRequests = usePullRequests(api?.github, repo?.path, repo?.remote, !!repo?.remote);
-  const editable = editorMode === 'edit' && fileReady && !fileLoading && !fileError && preview?.kind === 'text';
+  const editable = !archived && editorMode === 'edit' && fileReady && !fileLoading && !fileError && preview?.kind === 'text';
   const liveEditor = useRef({ workspacePath: '', path: '', content: '', savedContent: '', mode: editorMode, selectionKey: '', running: false, canSteer: false, editable: false, busy: false });
   liveEditor.current = { workspacePath: repo?.path ?? '', path, content, savedContent, mode: editorMode, selectionKey: selected.join(','), running, canSteer: agentState.canSteer, editable, busy: !!busy };
   currentView.current = { workspacePath: repo?.path ?? '', stepIds: selected, path, mode: editorMode, tab, dirty, editorTabs, expandedCommits };
@@ -331,6 +338,14 @@ export default function App() {
   }
   function acceptRepository(next: Repository) {
     windowCacheRestoreFailed.current = false;
+    liveArchived.current = !!next.archived;
+    if (next.archived) {
+      liveEditor.current.editable = false;
+      if (liveSaveTimer.current) clearTimeout(liveSaveTimer.current);
+      liveSaveTimer.current = undefined;
+      ++draftRequest.current; setAiDraft(''); setSnippetDraft(null);
+      setBaseSync(null); setRebaseTarget(null);
+    }
     baseCheck.observe(next);
     runtimes.select(next.path, next.localConversationId ?? next.conversationId ?? '');
     const root = next.repositoryPath ?? next.path;
@@ -698,7 +713,7 @@ export default function App() {
     return () => { active = false; };
   }, [modal, repo?.path]);
   useEffect(() => {
-    if (previousRunning.current && !running && repo) {
+    if (previousRunning.current && !running && repo && !liveArchived.current) {
       const latest = conversationSteps.at(-1);
       if (latest && latest.actor !== 'human' && latest.files.length) showFile(latest.files[0].path, 'diff', [latest.id]);
       if (latest && latest.actor !== 'human' && latest.files.length) void autoStepActions(latest);
@@ -706,12 +721,12 @@ export default function App() {
     previousRunning.current = running;
   }, [running]);
   useEffect(() => {
-    if (!conversations.ready || !repo) { setStorageInfo(null); return; }
+    if (!conversations.ready || !repo || archived) { setStorageInfo(null); return; }
     let cancelled = false;
     if (!window.desktop.storageMigration) return;
     void window.desktop.storageMigration().then(info => { if (!cancelled) setStorageInfo(info); }).catch(() => { if (!cancelled) setStorageInfo(null); });
     return () => { cancelled = true; };
-  }, [conversations.ready, conversations.scopeId, repo?.path]);
+  }, [conversations.ready, conversations.scopeId, repo?.path, archived]);
   useEffect(() => {
     if (!conversations.ready || !repo) return;
     const scopeChanged = stepScope.current !== conversations.scopeId;
@@ -802,7 +817,7 @@ export default function App() {
     if (editorSave.current) { if (!await editorSave.current) return false; return saveEditor(); }
     const editor = { ...liveEditor.current };
     if (editor.content === editor.savedContent) return true;
-    if (!editor.editable || editor.mode !== 'edit' || !editor.path || editor.busy) return false;
+    if (liveArchived.current || !editor.editable || editor.mode !== 'edit' || !editor.path || editor.busy) return false;
     lastEditorSaveError.current = '';
     const selection = editorSelection.current, line = liveEditLine.current;
     const pending = (async () => {
@@ -821,6 +836,7 @@ export default function App() {
   }
   const save = () => saveEditor();
   function changeEditor(next: string) {
+    if (liveArchived.current) return;
     // An external read can finish after typing starts; it must not replace this window's local buffer.
     ++loadRequest.current;
     ++editorContentVersion.current;
@@ -871,13 +887,13 @@ export default function App() {
     } catch (cause) { setError(uiErrorMessage(cause)); }
   }
   async function commitSelectedSteps() {
-    if (!repo || !commitSigning || commitSigning.workspacePath !== repo.path || locked || !commitMessage.trim()) return;
+    if (!repo || !commitSigning || commitSigning.workspacePath !== repo.path || mutationLocked || !commitMessage.trim()) return;
     await perform('ui.commit.create', () => api.commitSteps(commitSteps.map(step => step.id), commitMessage.trim(), repo.path, commitSigning.sign), next => {
       acceptRepository(next); setModal(null); setNotice({ key: 'ui.notice.commitCreated' });
     });
   }
   async function createPullRequest() {
-    if (!repo || locked || !prTitle.trim()) return;
+    if (!repo || mutationLocked || !prTitle.trim()) return;
     const version = prDialogVersion.current;
     setPrError(''); setAiDraftError('');
     await perform('ui.pr.create', () => api.createPullRequest({ title: prTitle.trim(), body: prBody, draft, ...(prBase.trim() ? { base: prBase.trim() } : {}) }), url => {
@@ -888,7 +904,7 @@ export default function App() {
     }, message => { if (version === prDialogVersion.current) setPrError(message); });
   }
   async function generateDraft(kind: AiDraftKind, stepId?: string, automaticStepId?: string) {
-    if (!repo || aiDraft) return;
+    if (!repo || liveArchived.current || aiDraft) return;
     const request = ++draftRequest.current, scope = draftScope.current, fields = { ...draftFields.current };
     setAiDraft(stepId ?? kind); setError(''); setAiDraftError('');
     if (kind === 'pr-description') setPrError('');
@@ -915,7 +931,7 @@ export default function App() {
     finally { if (request === draftRequest.current) setAiDraft(''); }
   }
   function triggerAuto(kind: 'commit-message' | 'pr-description') {
-    if (!repo || aiDraft || !autoSettings.current[kind]) return;
+    if (!repo || liveArchived.current || aiDraft || !autoSettings.current[kind]) return;
     if (kind === 'commit-message' && (commitMessage.trim() || !commitSteps.length || selectedSteps.some(step => !!step.commitSha))) return;
     if (kind === 'pr-description' && (prTitle.trim() || prBody.trim())) return;
     void generateDraft(kind);
@@ -927,18 +943,18 @@ export default function App() {
     else if (modal === 'pr') triggerAuto('pr-description');
   }, [modal]);
   async function autoStepActions(step: Step) {
-    if (!repo || aiDraft) return;
+    if (!repo || liveArchived.current || aiDraft) return;
     const auto = autoSettings.current;
     if (auto['step-summary'] && !step.summary) await generateDraft('step-summary', step.id, step.id);
     if (auto['conversation-title'] && !conversations.current?.title) await generateDraft('conversation-title', undefined, step.id);
   }
   function openCodeComment(snippet: CodeSnippet, editing = false) {
-    if (!repo || (!editing && (!fileReady || snippets.length >= 20))) return;
+    if (!repo || liveArchived.current || (!editing && (!fileReady || snippets.length >= 20))) return;
     setSnippetDraft({ workspacePath: repo.path, snippet: structuredClone(snippet), editing });
     setSnippetQuestion(snippet.question ?? '');
   }
   function attachCodeComment() {
-    if (!snippetDraft || snippetDraft.workspacePath !== activeEditorWorktree.current || !snippetQuestion.trim()) return;
+    if (liveArchived.current || !snippetDraft || snippetDraft.workspacePath !== activeEditorWorktree.current || !snippetQuestion.trim()) return;
     const attached = { ...snippetDraft.snippet, question: snippetQuestion.trim() };
     if (!snippetDraft.editing && snippets.length >= 20) return;
     setSnippets(items => snippetDraft.editing ? items.map(item => item.id === attached.id ? attached : item) : [...items, { ...attached, id: crypto.randomUUID() }]);
@@ -981,7 +997,7 @@ export default function App() {
     showFile(files.includes(path) ? path : files[0] ?? '', 'diff', next);
   }
   function addQuickFixPrompt(text: string) {
-    if (locked) return;
+    if (mutationLocked) return;
     setPrompt(current => current.trim() ? `${current}\n\n${text}` : text);
   }
 
@@ -1037,7 +1053,7 @@ export default function App() {
     timeline.scrollLeft = target;
   }, [expandedCommits]);
   async function agentAction(work: () => Promise<void>): Promise<boolean> {
-    if (agentActionPending.current) return false;
+    if (liveArchived.current || agentActionPending.current) return false;
     const workspacePath = activeEditorWorktree.current;
     agentActionPending.current = true; setAgentPending(true); setError('');
     try { await work(); return workspacePath === activeEditorWorktree.current; }
@@ -1100,7 +1116,7 @@ export default function App() {
     });
   }
   async function sendPrompt(action: PromptAction = running ? 'queue' : 'start', allowMain = false) {
-    if (flushInProgress.current || attachmentUploadPending.current || branchStartRef.current || branchCreationPending.current || branchNamePending.current || branchSendRef.current) return;
+    if (liveArchived.current || flushInProgress.current || attachmentUploadPending.current || branchStartRef.current || branchCreationPending.current || branchNamePending.current || branchSendRef.current) return;
     if (queuedEditRef.current) { await saveQueuedEdit(); return; }
     const text = prompt.trim(); if ((!text && !attachments.length && !snippets.length) || !repo || busy || forkRequest.current || inputSaving || !inputReady || !conversations.ready || conversations.loading || agentActionPending.current || conversationSelectionPending.current || (action !== 'steer' && models.loading)) return;
     const workspacePath = repo.path;
@@ -1159,7 +1175,7 @@ export default function App() {
   async function requestBranchSwitch(branch: Branch) {
     if (workspaceLocked || isCurrentBranch(branch) || !await saveEditor()) return;
     setBranchesOpen(false);
-    if (branch.remote) { void perform('ui.branch.hide', () => api.checkoutBranch(branch.name, 'hide', branch.ref, repo?.path), acceptRepository); return; }
+    if (archived || branch.remote) { void perform('ui.branch.hide', () => api.checkoutBranch(branch.name, 'hide', branch.ref, repo?.path), acceptRepository); return; }
     if (pendingSteps.length || repo?.files.length) { setBranchTarget(branch); setModal('switch'); return; }
     void perform('ui.branch.checkout', () => api.checkoutBranch(branch.name, undefined, branch.ref, repo?.path), acceptRepository);
   }
@@ -1226,7 +1242,7 @@ export default function App() {
     if (autoSettings.current['branch-name'] !== false) void generateBranchName(source, true);
   }
   function requestBranchCreation(initialName = '') {
-    if (workspaceLocked || !repo) return;
+    if (workspaceMutationLocked || !repo) return;
     setBranchesOpen(false); branchStartRef.current = null; setBranchStart(null); setBranchName(initialName); setBranchBase(mainBranchAvailable ? 'main' : 'current'); setBranchCarry('leave'); setBranchError('');
     setBranchWorkspace(repo.path); setModal('branch');
   }
@@ -1235,7 +1251,7 @@ export default function App() {
       if (!workspaceLocked && !branchNamePending.current) await createDraftBranch(branchStartRef.current, branchName.trim());
       return;
     }
-    if (workspaceLocked || branchCreationPending.current || !isValidBranchName(branchName.trim()) || !branchBase || !branchCarry || (branchBase === 'main' && !mainBranchAvailable)) return;
+    if (workspaceMutationLocked || branchCreationPending.current || !isValidBranchName(branchName.trim()) || !branchBase || !branchCarry || (branchBase === 'main' && !mainBranchAvailable)) return;
     branchCreationPending.current = true; setBranchCreating(true); setBranchError('');
     try {
       if (branchWorkspace !== activeEditorWorktree.current) { setBranchError(t('system.conversationChanged')); return; }
@@ -1248,15 +1264,15 @@ export default function App() {
     } finally { branchCreationPending.current = false; setBranchCreating(false); }
   }
   function switchBranch(mode: 'carry' | 'hide') {
-    if (!branchTarget || workspaceLocked) return;
+    if (!branchTarget || workspaceLocked || (archived && mode === 'carry')) return;
     void perform(mode === 'carry' ? 'ui.branch.carry' : 'ui.branch.hide', () => api.checkoutBranch(branchTarget.name, mode, branchTarget.ref, repo?.path), next => { acceptRepository(next); setModal(null); setBranchTarget(null); });
   }
   function requestBranchDeletion(branch: Branch) {
-    if (workspaceLocked || branch.remote || branch.current || isCurrentBranch(branch)) return;
+    if (workspaceMutationLocked || branch.remote || branch.current || isCurrentBranch(branch)) return;
     setBranchesOpen(false); setBranchDelete(branch); setDeleteRemote(false); setModal('delete-branch');
   }
   function removeBranch() {
-    if (!branchDelete || workspaceLocked) return;
+    if (!branchDelete || workspaceMutationLocked) return;
     const name = branchDelete.name, deleteRemoteBranch = deleteRemote && !!branchDelete.upstream;
     void perform('ui.branch.delete', () => api.deleteBranch(name, { deleteRemote: deleteRemoteBranch }), next => { acceptRepository(next); setModal(null); setBranchDelete(null); });
   }
@@ -1276,19 +1292,19 @@ export default function App() {
   }
   async function continueAfterBaseCheck(sync: boolean) {
     const pending = baseSync;
-    if (!pending || pending.workspacePath !== repo?.path || agentActionPending.current) return;
+    if (liveArchived.current || !pending || pending.workspacePath !== repo?.path || agentActionPending.current) return;
     setModal(null); setBaseSync(null); baseCheck.invalidate();
     const { status } = pending;
     const input = sync ? { ...pending.input, syncBase: { remote: status.remote, branch: status.branch, head: status.head } } : pending.input;
     await startPrompt('start', pending.workspacePath, input, pending.text, pending.attachments, pending.snippets);
   }
   async function rebaseWithAgent() {
-    if (!rebaseTarget || rebaseTarget.workspacePath !== repo?.path || locked || dirty || !conversations.ready || models.loading) return;
+    if (!rebaseTarget || rebaseTarget.workspacePath !== repo?.path || mutationLocked || dirty || !conversations.ready || models.loading) return;
     const prompt = t('system.rebasePrompt', rebaseTarget);
     if (await agentAction(() => api.startAgent({ prompt, harness, model: models.model, effort: models.effort, rebase: true }))) { setModal(null); setError(''); }
   }
   async function attachFiles(files: File[]) {
-    if (agentActionPending.current || attachmentUploadPending.current || !files.length) return;
+    if (liveArchived.current || agentActionPending.current || attachmentUploadPending.current || !files.length) return;
     const workspace = activeEditorWorktree.current;
     attachmentUploadPending.current = true; setAttachmentsPending(true);
     try {
@@ -1301,7 +1317,7 @@ export default function App() {
     finally { attachmentUploadPending.current = false; setAttachmentsPending(false); }
   }
   async function forkStep(step: Step) {
-    if (workspaceLocked || forkRequest.current || !repo || !conversations.ready) return;
+    if (workspaceMutationLocked || forkRequest.current || !repo || !conversations.ready) return;
     const request: PendingFork = { stepId: step.id, workspacePath: repo.path, title: step.title, phase: dirty ? 'saving' : 'history' };
     forkRequest.current = request; setPendingFork(request); setError(''); setNotice(null);
     try {
@@ -1313,7 +1329,7 @@ export default function App() {
     finally { forkRequest.current = null; setPendingFork(null); }
   }
   async function undoStep(step: Step, action: 'revert' | 'discard') {
-    if (workspaceLocked || conversationSelecting || dirty || liveEditor.current.busy || !repo || !conversations.ready) return;
+    if (workspaceMutationLocked || conversationSelecting || dirty || liveEditor.current.busy || !repo || !conversations.ready) return;
     const workspacePath = repo.path;
     await perform(action === 'revert' ? 'ui.steps.revert' : 'ui.steps.discard', () => api.undoStep({ stepId: step.id, action, beforeTree: step.beforeTree, afterTree: step.afterTree }, workspacePath), next => {
       if (activeEditorWorktree.current !== workspacePath) return;
@@ -1387,12 +1403,12 @@ export default function App() {
       {repo && <div className="branch-control" ref={branchControl}>
         <button className="branch-button" onClick={() => { setBranchesOpen(opened => !opened); setBranchSearch(''); }} disabled={workspaceLocked}><GitBranch size={14} /><span className="branch-name">{currentBranch || t('ui.repo.detached')}</span><ChevronDown size={11} /></button>
         {branchesOpen && <div className="branch-popover">
-          <div className="popover-heading">{t('ui.branch.local')}<span className="branch-heading-actions"><HelpIconButton part="branch-cleanup" label={t('ui.branch.cleanup')} help={t('ui.branch.cleanupHelp')} disabled={branchCleanupDisabled} onClick={() => void startBranchCleanup()}><Sparkles size={14} /></HelpIconButton><IconButton title={t('ui.branch.new')} onClick={() => requestBranchCreation()}><Plus size={14} /></IconButton></span></div>
+          <div className="popover-heading">{t('ui.branch.local')}<span className="branch-heading-actions"><HelpIconButton part="branch-cleanup" label={t('ui.branch.cleanup')} help={t('ui.branch.cleanupHelp')} disabled={branchCleanupDisabled} onClick={() => void startBranchCleanup()}><Sparkles size={14} /></HelpIconButton><IconButton title={t('ui.branch.new')} disabled={workspaceMutationLocked} onClick={() => requestBranchCreation()}><Plus size={14} /></IconButton></span></div>
           <label className="navigation-search"><Search size={12} /><input autoFocus aria-label={navigation.branchSearch} placeholder={navigation.branchPlaceholder} value={branchSearch} onChange={event => setBranchSearch(event.target.value)} /></label>
-          {repo.branches.filter(branch => !branch.remote && branch.name.toLowerCase().includes(branchSearch.trim().toLowerCase())).map(branch => <div key={branch.ref} className="branch-row"><button className="branch-row-switch" aria-current={isCurrentBranch(branch) ? 'true' : undefined} onClick={() => requestBranchSwitch(branch)}><GitBranch size={13} /><span>{branch.name}</span><span className="branch-remote-mark" title={branch.upstream ? t('ui.branch.tracks', { remote: branch.upstream }) : t('ui.branch.localOnly')}>{branch.upstream ? <Cloud size={12} /> : <CloudOff size={12} className="dim" />}</span>{isCurrentBranch(branch) && <Check size={13} />}</button>{!isCurrentBranch(branch) && <IconButton className="branch-row-delete" title={t('ui.branch.delete')} disabled={workspaceLocked} onClick={() => requestBranchDeletion(branch)}><Trash2 size={13} /></IconButton>}</div>)}
+          {repo.branches.filter(branch => !branch.remote && branch.name.toLowerCase().includes(branchSearch.trim().toLowerCase())).map(branch => <div key={branch.ref} className="branch-row"><button className="branch-row-switch" aria-current={isCurrentBranch(branch) ? 'true' : undefined} onClick={() => requestBranchSwitch(branch)}><GitBranch size={13} /><span>{branch.name}</span><span className="branch-remote-mark" title={branch.upstream ? t('ui.branch.tracks', { remote: branch.upstream }) : t('ui.branch.localOnly')}>{branch.upstream ? <Cloud size={12} /> : <CloudOff size={12} className="dim" />}</span>{isCurrentBranch(branch) && <Check size={13} />}</button>{!isCurrentBranch(branch) && <IconButton className="branch-row-delete" title={t('ui.branch.delete')} disabled={workspaceMutationLocked} onClick={() => requestBranchDeletion(branch)}><Trash2 size={13} /></IconButton>}</div>)}
           {repo.branches.some(branch => branch.remote && branch.name.toLowerCase().includes(branchSearch.trim().toLowerCase())) && <div className="popover-heading">{t('ui.branch.remote')}</div>}
           {repo.branches.filter(branch => branch.remote && branch.name.toLowerCase().includes(branchSearch.trim().toLowerCase())).map(branch => <div key={branch.ref} className="branch-row"><button className="branch-row-switch" aria-current={isCurrentBranch(branch) ? 'true' : undefined} onClick={() => requestBranchSwitch(branch)}><Cloud size={13} /><span>{branch.name}</span><small>{t('ui.branch.remoteHideOnly')}</small>{isCurrentBranch(branch) && <Check size={13} />}</button></div>)}
-          {!repo.branches.some(branch => branch.name.toLowerCase().includes(branchSearch.trim().toLowerCase())) && <div className="navigation-empty branch-search-empty"><span>{navigation.noBranches}</span><IconButton title={t('ui.branch.new')} disabled={workspaceLocked} onClick={() => requestBranchCreation(branchSearch.trim())}><Plus size={13} /></IconButton></div>}
+          {!repo.branches.some(branch => branch.name.toLowerCase().includes(branchSearch.trim().toLowerCase())) && <div className="navigation-empty branch-search-empty"><span>{navigation.noBranches}</span><IconButton title={t('ui.branch.new')} disabled={workspaceMutationLocked} onClick={() => requestBranchCreation(branchSearch.trim())}><Plus size={13} /></IconButton></div>}
         </div>}
       </div>}
       {repo && <BranchPullRequest api={api.github} source={pullRequests} branch={currentBranch ?? ''} />}
@@ -1402,15 +1418,16 @@ export default function App() {
         <button type="button" className="icon-button" aria-label={t('ui.integrations.github')} title={t('ui.integrations.github')} onClick={() => setModal('github')}><Github size={16} /></button>
         <button type="button" className="icon-button" aria-label={t('ui.integrations.bridges')} title={t('ui.integrations.bridges')} onClick={() => { setBridgeFocus(undefined); setModal('bridges'); }}><MessageSquare size={16} /></button>
         {repo && <>
-          <button className="toolbar-button" onClick={() => void perform('ui.git.fetch', () => api.gitOperation('fetch'), acceptRepository)} disabled={locked || !gitAvailability.fetch}><RefreshCw size={14} /><span>{t('ui.git.fetch')}</span></button>
-          <button className="toolbar-button" onClick={() => void perform('ui.git.pull', () => api.gitOperation('pull'), acceptRepository)} disabled={locked || dirty || !gitAvailability.pull || !!pendingPull} title={pendingPull ? t('ui.git.pullPendingHelp') : !gitAvailability.pull ? t('repo.pullUnavailable') : undefined}><ArrowDown size={14} /><span>{t(pendingPull ? pendingPull.conflict ? 'ui.git.pullNeedsResolution' : 'ui.git.pullPending' : 'ui.git.pull')}</span>{gitAvailability.pull && repo.behind > 0 && <small>{formatNumber(repo.behind)}</small>}</button>
-          <button className="toolbar-button" onClick={() => void perform('ui.git.push', () => api.gitOperation('push'), acceptRepository)} disabled={locked || !gitAvailability.push}><ArrowUp size={14} /><span>{t('ui.git.push')}</span>{gitAvailability.push && repo.ahead > 0 && <small>{formatNumber(repo.ahead)}</small>}</button>
+          <button className="toolbar-button" onClick={() => void perform('ui.git.fetch', () => api.gitOperation('fetch'), acceptRepository)} disabled={mutationLocked || !gitAvailability.fetch}><RefreshCw size={14} /><span>{t('ui.git.fetch')}</span></button>
+          <button className="toolbar-button" onClick={() => void perform('ui.git.pull', () => api.gitOperation('pull'), acceptRepository)} disabled={mutationLocked || dirty || !gitAvailability.pull || !!pendingPull} title={pendingPull ? t('ui.git.pullPendingHelp') : !gitAvailability.pull ? t('repo.pullUnavailable') : undefined}><ArrowDown size={14} /><span>{t(pendingPull ? pendingPull.conflict ? 'ui.git.pullNeedsResolution' : 'ui.git.pullPending' : 'ui.git.pull')}</span>{gitAvailability.pull && repo.behind > 0 && <small>{formatNumber(repo.behind)}</small>}</button>
+          <button className="toolbar-button" onClick={() => void perform('ui.git.push', () => api.gitOperation('push'), acceptRepository)} disabled={mutationLocked || !gitAvailability.push}><ArrowUp size={14} /><span>{t('ui.git.push')}</span>{gitAvailability.push && repo.ahead > 0 && <small>{formatNumber(repo.ahead)}</small>}</button>
           <span className="titlebar-divider" />
         </>}
         <HelpIconButton part="caffeine-toggle" className="caffeine-toggle" label={t('ui.chat.caffeine')} help={t(caffeine ? 'ui.chat.caffeineEnabledHelp' : 'ui.chat.caffeineDisabledHelp')} aria-pressed={caffeine} onClick={() => void api.setCaffeine(!caffeine).then(setCaffeine).catch(cause => setError(uiErrorMessage(cause)))}><Coffee size={16} /></HelpIconButton>
       </div>
     </header>
     {error && <div className="error-banner" role="alert"><CircleDot size={15} /><span>{error}</span><IconButton title={t('ui.error.dismiss')} onClick={() => setError('')}><X size={14} /></IconButton></div>}
+    {archived && <div className="conversation-archive-banner" data-part="archive-banner" role="status"><History size={16} /><div><strong>{archiveLabels.readOnly}</strong><p>{archiveLabels.help}</p></div><button className="button compact" disabled={conversationLocked} onClick={() => void selectConversation(null)}>{archiveLabels.newConversation}</button></div>}
     {pendingFork && <ForkProgress pending={pendingFork} />}
     {!pendingFork && notice?.key === 'ui.steps.forked' && <div className="fork-success" data-part="fork-success" role="status"><Check size={16} /><span>{t(notice.key, notice.params)}</span><IconButton title={t('ui.common.close')} onClick={() => setNotice(null)}><X size={14} /></IconButton></div>}
     {!repo ? <Welcome info={info} loading={infoLoading} error={infoError} busy={busy ? t(busy) : ''} onOpen={() => void open()} onDemo={() => void perform('ui.demo.create', () => api.openDemo(), next => { switchRepository(next); if (next) setTourIndex(0); })} onRecent={folder => void open(folder)} /> : <div className="workspace" data-part="workspace">
@@ -1433,12 +1450,12 @@ export default function App() {
           </div>;
         })}{!displayPaths.length && <div className="sidebar-empty">{search ? t('ui.files.noMatches') : tab === 'files' ? t('ui.files.empty') : <><CheckCheck size={24} /><span>{t('ui.changes.clean')}</span><small>{t('ui.changes.next')}</small></>}</div>}</div></>}
         {tab === 'history' && <div className="history-list">{repo.commits.map((commit, index) => <div className="history-row" key={commit.sha}><div className="commit-track"><span className={index === 0 ? 'commit-dot current' : 'commit-dot'} />{index < repo.commits.length - 1 && <span className="commit-line" />}</div><div><strong title={commit.subject}>{commit.subject}</strong><small>{commit.author} · {commit.shortSha}</small>{commit.parents.length > 1 && <span className="mini-tag">{t('ui.history.merge', { count: commit.parents.length })}</span>}</div></div>)}{!repo.commits.length && <div className="sidebar-empty">{t('ui.history.empty')}</div>}</div>}
-        {(tab === 'pipelines' || tab === 'prs') && <GitHubPanel key={JSON.stringify([githubSessionVersion, repo.remote])} api={api.github} source={pullRequests} view={tab === 'pipelines' ? 'runs' : 'prs'} repositoryPath={repo.path} branch={currentBranch} hasRemote={!!repo.remote} disabled={locked || !repo.remote} onCreatePr={() => { setModal('pr'); }} onAccounts={() => setModal('github')} resolveDisabled={pullRequestResolutionDisabled} onResolvePr={pr => void resolvePullRequest(pr)} />}
+        {(tab === 'pipelines' || tab === 'prs') && <GitHubPanel key={JSON.stringify([githubSessionVersion, repo.remote])} api={api.github} source={pullRequests} view={tab === 'pipelines' ? 'runs' : 'prs'} repositoryPath={repo.path} branch={currentBranch} hasRemote={!!repo.remote} disabled={mutationLocked || !repo.remote} onCreatePr={() => { setModal('pr'); }} onAccounts={() => setModal('github')} resolveDisabled={pullRequestResolutionDisabled} onResolvePr={pr => void resolvePullRequest(pr)} />}
         <div className="sidebar-bottom"><div className="remote-row"><Github size={14} /><span>{repo.remote ? repo.remote.replace(/^.*[/:]([^/]+\/[^/]+?)(?:\.git)?$/, '$1') : t('ui.repo.local')}</span><span className={`status-dot ${repo.remote && info?.github.authenticated ? 'online' : ''}`} /></div><button className="sidebar-settings" data-part="settings-open" aria-label={t('ui.settings.title')} title={t('ui.settings.open', { shortcut: settingsShortcut })} onClick={openSettings}><Settings2 size={14} /><span>{t('ui.settings.title')}</span><kbd>{settingsShortcut}</kbd></button></div>
       </aside>
       <ResizeHandle side="sidebar" />
       <main className="center-pane" data-part="editor-pane">
-        <div className="editor-header">{editorTabs.length ? <EditorTabs tabs={editorTabs} activePath={path} dirty={dirty} select={item => void showFile(item.path, item.mode, item.stepIds)} close={(target, mode) => void closeEditorTabs(target, mode)} /> : <div className="editor-file-tab"><FileCode2 size={14} /><span>{t('ui.workspace.overview')}</span></div>}<div className="editor-actions"><IconButton title={`${navigation.quickOpen} · ${modifierLabel}P`} onClick={() => { setQuickOpenQuery(''); setQuickOpen(true); }}><Search size={13} /></IconButton>{path && <><div className="segmented small" role="group" data-part="editor-mode" aria-label={t('ui.editor.mode')}><button className={editorMode === 'diff' ? 'chosen' : ''} onClick={() => showFile(path, 'diff')}>{t('ui.editor.diff')}</button><button className={editorMode === 'edit' ? 'chosen' : ''} onClick={() => showFile(path, 'edit')}>{t((preview && preview.kind !== 'text') || diff?.binary ? 'ui.editor.preview' : 'ui.editor.edit')}</button></div></>}{path && editorMode === 'diff' && !diff?.binary && <div className="segmented small" role="group" aria-label={t('ui.editor.diffLayout')}><button className={diffLayout === 'split' ? 'chosen' : ''} onClick={() => setDiffLayout('split')}>{t('ui.editor.split')}</button><button className={diffLayout === 'unified' ? 'chosen' : ''} onClick={() => setDiffLayout('unified')}>{t('ui.editor.unified')}</button></div>}</div></div>
+        <div className="editor-header">{editorTabs.length ? <EditorTabs tabs={editorTabs} activePath={path} dirty={dirty} select={item => void showFile(item.path, item.mode, item.stepIds)} close={(target, mode) => void closeEditorTabs(target, mode)} /> : <div className="editor-file-tab"><FileCode2 size={14} /><span>{t('ui.workspace.overview')}</span></div>}<div className="editor-actions"><IconButton title={`${navigation.quickOpen} · ${modifierLabel}P`} onClick={() => { setQuickOpenQuery(''); setQuickOpen(true); }}><Search size={13} /></IconButton>{path && <><div className="segmented small" role="group" data-part="editor-mode" aria-label={t('ui.editor.mode')}><button className={editorMode === 'diff' ? 'chosen' : ''} onClick={() => showFile(path, 'diff')}>{t('ui.editor.diff')}</button><button className={editorMode === 'edit' ? 'chosen' : ''} onClick={() => showFile(path, 'edit')}>{t(archived || (preview && preview.kind !== 'text') || diff?.binary ? 'ui.editor.preview' : 'ui.editor.edit')}</button></div></>}{path && editorMode === 'diff' && !diff?.binary && <div className="segmented small" role="group" aria-label={t('ui.editor.diffLayout')}><button className={diffLayout === 'split' ? 'chosen' : ''} onClick={() => setDiffLayout('split')}>{t('ui.editor.split')}</button><button className={diffLayout === 'unified' ? 'chosen' : ''} onClick={() => setDiffLayout('unified')}>{t('ui.editor.unified')}</button></div>}</div></div>
         {path ? <>
           <div className="breadcrumbs"><span>{repo.name}</span><ChevronRight size={11} /><span>{path}</span>{editorMode === 'diff' && <span className="diff-scope">{selected.length ? t('ui.diff.combined', { count: selected.length }) : t('ui.diff.working')}</span>}</div>
           <div className="code-area" data-part="editor">{
@@ -1446,7 +1463,7 @@ export default function App() {
             : fileError ? <div className="editor-empty"><FileCode2 size={28} /><h3>{t('ui.files.unavailable')}</h3><p>{fileError}</p></div>
             : editorMode === 'edit' && preview?.kind === 'image' ? <ImagePreview key={fileKey + preview.dataUrl} path={path} dataUrl={preview.dataUrl} />
             : (editorMode === 'edit' && preview?.kind === 'binary') || (editorMode === 'diff' && diff?.binary) ? <div className="editor-empty"><FileCode2 size={32} /><h3>{t('ui.files.binary')}</h3><p>{t(editorMode === 'diff' ? 'ui.files.noTextDiff' : 'ui.files.noTextPreview')}</p></div>
-            : <CodeEditor path={editorMode === 'diff' && !fileReady && diff?.path ? diff.path : path} content={content} diff={diff} mode={editorMode} readOnly={(!!busy || !!pendingFork) && !running} onChange={changeEditor} onQuickFix={addQuickFixPrompt} themeKey={theme.customCss + resolvedTheme} location={fileReady ? editorLocation : null} selection={fileReady ? tourSelection : null} commentDisabled={!fileReady || snippets.length >= 20} diffLayout={diffLayout} stepIds={selected} onCommentSelection={snippet => openCodeComment(snippet)} />
+            : <CodeEditor path={editorMode === 'diff' && !fileReady && diff?.path ? diff.path : path} content={content} diff={diff} mode={editorMode} readOnly={archived || (!!busy || !!pendingFork) && !running} onChange={changeEditor} onQuickFix={addQuickFixPrompt} themeKey={theme.customCss + resolvedTheme} location={fileReady ? editorLocation : null} selection={fileReady ? tourSelection : null} commentDisabled={archived || !fileReady || snippets.length >= 20} diffLayout={diffLayout} stepIds={selected} onCommentSelection={snippet => openCodeComment(snippet)} />
           }</div>
           {editorMode === 'diff' && fileReady && !fileLoading && !fileError && selectedComment && <section ref={diffComment} className="diff-comment" data-part="diff-comment" data-path={path} tabIndex={-1} aria-label={t('ui.diff.modelComment')}>
             <MessageSquare size={14} aria-hidden="true" /><div><span className="comment-label">{t('ui.diff.modelComment')}</span><MarkdownMessage text={selectedComment} onOpenLink={href => void openMessageLink(href)} /></div>
@@ -1456,28 +1473,28 @@ export default function App() {
           <div className="step-timeline" ref={stepTimeline} onWheel={event => { const timeline = event.currentTarget; if (timeline.scrollWidth <= timeline.clientWidth) return; const delta = event.deltaX || event.deltaY; if (!delta) return; event.preventDefault(); timeline.scrollLeft += delta; }}>{timelineSteps.map(step => {
             const children = step.kind === 'commit' ? childrenForCommit(step) : [];
             return <div key={step.id} data-commit-id={step.kind === 'commit' ? step.id : undefined} className={step.kind === 'commit' ? `commit-step-group ${expandedCommits.includes(step.id) ? 'expanded' : children.length ? 'stacked' : ''}` : 'timeline-step'}>
-              {expandedCommits.includes(step.id) && children.map(child => <StepCard onUndo={(target, action) => void undoStep(target, action)} undoDisabled={workspaceLocked || conversationSelecting || dirty || !conversations.ready} onGenerate={() => void generateDraft('step-summary', child.id)} generating={aiDraft === child.id} aiDisabled={!!aiDraft || !!pendingFork} key={child.id} step={child} index={conversationSteps.indexOf(child)} selected={selected.includes(child.id)} onSelect={additive => selectStep(child, additive)} onRename={title => void perform('ui.steps.rename', () => api.renameStep(child.id, title), acceptRepository)} resolveDisabled={conflictResolutionDisabled} onResolve={() => void resolveConflict(child)} forking={pendingFork?.stepId === child.id} forkDisabled={workspaceLocked || !conversations.ready} onFork={() => void forkStep(child)} explanations={explanationsForStep(child)} onOpenExplanation={thread => void showFile(thread.target.path, 'diff', thread.target.stepIds)} />)}
-              <StepCard onUndo={(target, action) => void undoStep(target, action)} undoDisabled={workspaceLocked || conversationSelecting || dirty || !conversations.ready} onGenerate={() => void generateDraft('step-summary', step.id)} generating={aiDraft === step.id} aiDisabled={!!aiDraft || !!pendingFork} step={step} index={conversationSteps.indexOf(step)} selected={selected.includes(step.id)} onSelect={additive => selectStep(step, additive)} onRename={title => void perform('ui.steps.rename', () => api.renameStep(step.id, title), acceptRepository)} resolveDisabled={conflictResolutionDisabled} onResolve={() => void resolveConflict(step)} forking={pendingFork?.stepId === step.id} forkDisabled={workspaceLocked || !conversations.ready} onFork={() => void forkStep(step)} onExpand={children.length ? () => toggleCommit(step.id) : undefined} childCount={children.length} expanded={expandedCommits.includes(step.id)} explanations={explanationsForStep(step)} onOpenExplanation={thread => void showFile(thread.target.path, 'diff', thread.target.stepIds)} />
+              {expandedCommits.includes(step.id) && children.map(child => <StepCard readOnly={archived} onUndo={(target, action) => void undoStep(target, action)} undoDisabled={workspaceLocked || conversationSelecting || dirty || !conversations.ready} onGenerate={() => void generateDraft('step-summary', child.id)} generating={aiDraft === child.id} aiDisabled={!!aiDraft || !!pendingFork} key={child.id} step={child} index={conversationSteps.indexOf(child)} selected={selected.includes(child.id)} onSelect={additive => selectStep(child, additive)} onRename={title => void perform('ui.steps.rename', () => api.renameStep(child.id, title), acceptRepository)} resolveDisabled={conflictResolutionDisabled} onResolve={() => void resolveConflict(child)} forking={pendingFork?.stepId === child.id} forkDisabled={workspaceLocked || !conversations.ready} onFork={() => void forkStep(child)} explanations={explanationsForStep(child)} onOpenExplanation={thread => void showFile(thread.target.path, 'diff', thread.target.stepIds)} />)}
+              <StepCard readOnly={archived} onUndo={(target, action) => void undoStep(target, action)} undoDisabled={workspaceLocked || conversationSelecting || dirty || !conversations.ready} onGenerate={() => void generateDraft('step-summary', step.id)} generating={aiDraft === step.id} aiDisabled={!!aiDraft || !!pendingFork} step={step} index={conversationSteps.indexOf(step)} selected={selected.includes(step.id)} onSelect={additive => selectStep(step, additive)} onRename={title => void perform('ui.steps.rename', () => api.renameStep(step.id, title), acceptRepository)} resolveDisabled={conflictResolutionDisabled} onResolve={() => void resolveConflict(step)} forking={pendingFork?.stepId === step.id} forkDisabled={workspaceLocked || !conversations.ready} onFork={() => void forkStep(step)} onExpand={children.length ? () => toggleCommit(step.id) : undefined} childCount={children.length} expanded={expandedCommits.includes(step.id)} explanations={explanationsForStep(step)} onOpenExplanation={thread => void showFile(thread.target.path, 'diff', thread.target.stepIds)} />
             </div>;
-          })}{!conversationSteps.length && <div className="steps-empty"><CircleDot size={20} /><p>{t('ui.steps.empty')}</p><button className="text-button" onClick={() => void perform('ui.steps.record', () => api.checkpoint(undefined, 'human'), acceptRepository)} disabled={locked || dirty || !conversations.ready}>{t('ui.steps.recordChanges')}</button></div>}</div>
-          <div className="step-footer"><span>{selectedSteps.length ? t('ui.selection.summary', { steps: selectedSteps.length, files: selectedFiles.length }) : t('ui.selection.help')}</span><div><button className="button primary compact" data-part="commit-open" onClick={() => { setCommitMessage(''); setModal('commit'); }} disabled={locked || dirty || !selectedSteps.length || selectedSteps.some(step => !!step.commitSha)}><GitCommitHorizontal size={14} />{t('ui.git.commit')}{commitSteps.length > 0 && <span>{formatNumber(commitSteps.length)}</span>}</button></div></div>
+          })}{!conversationSteps.length && <div className="steps-empty"><CircleDot size={20} /><p>{t('ui.steps.empty')}</p><button className="text-button" onClick={() => void perform('ui.steps.record', () => api.checkpoint(undefined, 'human'), acceptRepository)} disabled={mutationLocked || dirty || !conversations.ready}>{t('ui.steps.recordChanges')}</button></div>}</div>
+          <div className="step-footer"><span>{selectedSteps.length ? t('ui.selection.summary', { steps: selectedSteps.length, files: selectedFiles.length }) : t('ui.selection.help')}</span><div><button className="button primary compact" data-part="commit-open" onClick={() => { setCommitMessage(''); setModal('commit'); }} disabled={mutationLocked || dirty || !selectedSteps.length || selectedSteps.some(step => !!step.commitSha)}><GitCommitHorizontal size={14} />{t('ui.git.commit')}{commitSteps.length > 0 && <span>{formatNumber(commitSteps.length)}</span>}</button></div></div>
         </section>
       </main>
       <ResizeHandle side="chat" />
-      <aside className="chat-pane" data-part="chat"><div className="chat-header"><span className="local-badge"><span />{t('ui.workspace.local')}</span></div>{canChooseHarness && <div className="harness-bar" data-part="harness-bar"><select aria-label={t('ui.chat.harness')} title={locked ? 'Finish the active conversation work before changing the harness.' : agentState.queue.length ? 'Send, edit, or remove queued messages before changing the harness.' : undefined} value={harness} onChange={event => { const next = event.target.value as 'codex' | 'claude'; void perform('ui.chat.chooseHarness', () => api.setConversationHarness(next), acceptRepository); }} disabled={locked || !!agentState.queue.length}><option value="codex">Codex</option><option value="claude">Claude Code</option></select><span className={`harness-status ${currentHarness?.installed ? 'available' : ''}`}><span className="status-dot" />{infoLoading ? t('ui.status.loading') : infoError ? t('ui.status.unavailable') : currentHarness?.installed ? currentHarness.authenticated === false ? t('ui.status.loginRequired') : t('ui.status.installed') : t('ui.status.notDetected')}</span></div>}
-        <ConversationPicker generateTitle={() => void generateDraft('conversation-title')} generatingTitle={!!aiDraft} repositoryPath={repositoryRoot} threads={conversations.threads} currentId={conversations.currentId} current={conversations.current} loading={conversations.loading} listLoading={conversations.listLoading} historyError={conversations.historyError} listError={conversations.listError} locked={conversationLocked} runtimes={runtimes.statuses} onReviewApproval={() => setDeferredApproval(null)} select={id => void selectConversation(id)} refresh={() => void conversations.refreshList()} retry={() => void conversations.restore()} rename={async (id, title) => { await api.renameConversation(id, title); await conversations.refreshList(); }} remove={id => { setDeleteTarget(id); setModal('delete-conversation'); }} />
+      <aside className="chat-pane" data-part="chat"><div className="chat-header"><span className="local-badge"><span />{t('ui.workspace.local')}</span></div>{canChooseHarness && <div className="harness-bar" data-part="harness-bar"><select aria-label={t('ui.chat.harness')} title={archived ? archiveLabels.readOnly : locked ? 'Finish the active conversation work before changing the harness.' : agentState.queue.length ? 'Send, edit, or remove queued messages before changing the harness.' : undefined} value={harness} onChange={event => { const next = event.target.value as 'codex' | 'claude'; void perform('ui.chat.chooseHarness', () => api.setConversationHarness(next), acceptRepository); }} disabled={mutationLocked || !!agentState.queue.length}><option value="codex">Codex</option><option value="claude">Claude Code</option></select><span className={`harness-status ${currentHarness?.installed ? 'available' : ''}`}><span className="status-dot" />{infoLoading ? t('ui.status.loading') : infoError ? t('ui.status.unavailable') : currentHarness?.installed ? currentHarness.authenticated === false ? t('ui.status.loginRequired') : t('ui.status.installed') : t('ui.status.notDetected')}</span></div>}
+        <ConversationPicker readOnly={archived} generateTitle={() => void generateDraft('conversation-title')} generatingTitle={!!aiDraft} repositoryPath={repositoryRoot} threads={conversations.threads} currentId={conversations.currentId} current={conversations.current} loading={conversations.loading} listLoading={conversations.listLoading} historyError={conversations.historyError} listError={conversations.listError} locked={conversationLocked} runtimes={runtimes.statuses} onReviewApproval={() => setDeferredApproval(null)} select={id => void selectConversation(id)} refresh={() => void conversations.refreshList()} retry={() => void conversations.restore()} rename={async (id, title) => { await api.renameConversation(id, title); await conversations.refreshList(); }} remove={id => { setDeleteTarget(id); setModal('delete-conversation'); }} />
         {storageInfo?.eligible && <div className="conversation-load-error" role="status"><span>{t('ui.chat.migrateStorageBanner')}</span><button className="text-button" disabled={migrationLocked || migratePending} onClick={() => setModal('migrate-storage')}>{t('ui.chat.migrateStorage')}</button></div>}
         {storageInfo?.npmCommand ? <div className="conversation-load-error" role="status"><span>{t('ui.chat.npmCompatibleCommand')} <code>{storageInfo.npmCommand} &lt;script&gt;</code></span></div> : storageInfo?.reason === 'provider-bound' && <div className="conversation-load-error" role="status">{t('ui.chat.migrateStorageProviderBound')}</div>}
         <div className="conversation" data-part="conversation" onScroll={event => { const element = event.currentTarget; followConversation.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48; }}>
-          {!conversation.length && conversations.ready && <div className="conversation-welcome"><div className="assistant-avatar"><AppIcon size={40} variant="mark" /></div><h3>{t('ui.chat.welcomeTitle')}</h3><p>{t('ui.chat.welcomeHelp')}</p><div className="prompt-suggestions">{[t('ui.chat.suggestStructure'), t('ui.chat.suggestReview'), t('ui.chat.suggestTests')].map(text => <button key={text} onClick={() => setPrompt(text)} disabled={locked}><span>{text}</span><ArrowUpRight size={13} /></button>)}</div><div className="chat-note"><CircleDot size={13} /><span>{t('ui.chat.stepHelp')}</span></div></div>}
+          {!conversation.length && conversations.ready && !archived && <div className="conversation-welcome"><div className="assistant-avatar"><AppIcon size={40} variant="mark" /></div><h3>{t('ui.chat.welcomeTitle')}</h3><p>{t('ui.chat.welcomeHelp')}</p><div className="prompt-suggestions">{[t('ui.chat.suggestStructure'), t('ui.chat.suggestReview'), t('ui.chat.suggestTests')].map(text => <button key={text} onClick={() => setPrompt(text)} disabled={mutationLocked}><span>{text}</span><ArrowUpRight size={13} /></button>)}</div><div className="chat-note"><CircleDot size={13} /><span>{t('ui.chat.stepHelp')}</span></div></div>}
           {conversation.map(entry => entry.kind === 'turn-activity' ? <AgentTurnActivity key={entry.id} entries={entry.entries} /> : entry.kind === 'activity-group' ? <AgentActivityGroup key={entry.id} notifications={entry.notifications} groupType={entry.groupType} /> : entry.kind === 'notification' ? <AgentNotificationCard key={entry.id} notification={entry.notification} /> : <div className={`message message-${entry.message.role}`} key={entry.id} data-part="message"><div className="message-meta">{entry.message.role === 'user' ? <UserRound size={13} /> : entry.message.role === 'tool' ? <Command size={13} /> : <Sparkles size={13} />}<strong>{entry.message.role === 'user' ? t('ui.actor.you') : entry.message.role === 'tool' ? t('ui.actor.tool') : entry.message.role === 'system' ? t('ui.workspace') : actorLabel(entry.message.harness ?? harness)}</strong><time>{formatTime(entry.message.createdAt)}</time></div><MarkdownMessage text={entry.message.text} onOpenLink={href => void openMessageLink(href)} /><CodeSnippetAttachments snippets={entry.message.snippets ?? []} />{entry.message.attachments?.map(file => <div className="message-attachment" key={file.id}>{file.dataUrl && <img src={file.dataUrl} alt={file.name} />}<span>{file.name}</span></div>)}</div>)}
           {running && <div className="agent-activity" role="status"><LoaderCircle size={13} className="spin" /><span>{agentState.phase === 'saving' ? t('ui.chat.savingTurn') : agentState.phase === 'stopping' ? t('ui.chat.stopping') : activity || t('ui.chat.working')}</span></div>}
           <div ref={chatEnd} />
         </div>
         <BackgroundTasks notifications={notifications} running={running} />
-        <ChatComposer channels={{ api: api.bridges, onStatuses: setBridgeStatuses, onSettings: () => { setBridgeFocus(undefined); setModal('bridges'); }, statuses: bridgeStatuses, workspacePath: repo?.path, conversationId: repo?.localConversationId, onOpen: id => { setBridgeFocus(id); setModal('bridges'); }, onListen: async (id, listening) => { setBridgeStatuses(await api.bridges.setListening(id, listening)); }, openExternal: url => api.openExternal(url) }} sendShortcut={inputSettings.sendShortcut} inputPending={inputSaving || !inputReady || !conversations.ready || conversations.loading} platform={info?.platform} agent={actorLabel(harness)} state={agentState} prompt={prompt} setPrompt={setPrompt} busy={idleWorkspaceBusy || !!busy || !!pendingFork || conversations.loading || !conversations.ready} pending={agentPending || attachmentsPending} installed={!!currentHarness?.installed}
+        <ChatComposer readOnly={archived} channels={{ api: api.bridges, onStatuses: setBridgeStatuses, onSettings: () => { setBridgeFocus(undefined); setModal('bridges'); }, statuses: bridgeStatuses, workspacePath: repo?.path, conversationId: repo?.localConversationId, onOpen: id => { setBridgeFocus(id); setModal('bridges'); }, onListen: async (id, listening) => { setBridgeStatuses(await api.bridges.setListening(id, listening)); }, openExternal: url => api.openExternal(url) }} sendShortcut={inputSettings.sendShortcut} inputPending={inputSaving || !inputReady || !conversations.ready || conversations.loading} platform={info?.platform} agent={actorLabel(harness)} state={agentState} prompt={prompt} setPrompt={setPrompt} busy={idleWorkspaceBusy || !!busy || !!pendingFork || conversations.loading || !conversations.ready} pending={agentPending || attachmentsPending} installed={!!currentHarness?.installed}
           editingId={queuedEdit?.id} editPending={queueEditPending} editUnavailable={queuedEditUnavailable} cancelEdit={() => void cancelQueuedEdit()}
-          queuedMessages={<QueuedMessages state={agentState} disabled={agentPending || attachmentsPending || idleWorkspaceBusy || !!busy || !!pendingFork || conversations.loading || !conversations.ready} editingId={queuedEdit?.id} onEdit={id => void beginQueuedEdit(id)}
+          queuedMessages={<QueuedMessages state={agentState} disabled={archived || agentPending || attachmentsPending || idleWorkspaceBusy || !!busy || !!pendingFork || conversations.loading || !conversations.ready} editingId={queuedEdit?.id} onEdit={id => void beginQueuedEdit(id)}
             onSend={id => void agentAction(() => api.steerAgent('', id, repo.path))} onRemove={id => void removeQueuedMessage(id)}
             onMove={(id, beforeId) => void agentAction(() => api.moveQueuedAgent(id, beforeId, repo.path))} />}
           approvalSettings={approvals.settings} approvalLoading={approvals.loading} approvalError={approvals.error} onApprovalMode={mode => void approvals.setMode(mode).catch(() => {})} onManageApprovals={() => { openSettings(); setSettingsTab('approvals'); }}
@@ -1499,14 +1516,14 @@ export default function App() {
       </form>
     </Sheet>}
     {repo && tourIndex !== null && <GuidedTour steps={tourSteps} index={tourIndex} onIndex={setTourIndex} onClose={closeTour} />}
-    {approval && deferredApproval !== approval.id && <ApprovalPanel key={approval.id} request={approval} onLater={() => setDeferredApproval(approval.id)} onAnswer={async (choice, remember) => { await api.approveAgent(approval.id, choice, remember); runtimes.receive({ type: 'approval-resolved', id: approval.id, workspacePath: runtime?.workspacePath }); }} />}
+    {!archived && approval && deferredApproval !== approval.id && <ApprovalPanel key={approval.id} request={approval} onLater={() => setDeferredApproval(approval.id)} onAnswer={async (choice, remember) => { await api.approveAgent(approval.id, choice, remember); runtimes.receive({ type: 'approval-resolved', id: approval.id, workspacePath: runtime?.workspacePath }); }} />}
     {quickOpen && repo && <QuickOpen initialQuery={quickOpenQuery} files={repo.filePaths} recent={editorTabs.map(item => item.path)} choose={nextPath => showFile(nextPath, 'edit', [])} close={() => setQuickOpen(false)} />}
     {modal === 'github' && <Sheet title={t('ui.integrations.github')} onClose={() => setModal(null)}><GitHubPanel api={api.github} view="accounts" repositoryPath={repo?.path} branch={currentBranch} onCreatePr={() => { setModal('pr'); }} onConnected={() => { setGitHubSessionVersion(version => version + 1); void refreshInfo().catch(cause => setError(uiErrorMessage(cause))); }} /></Sheet>}
-    {modal === 'bridges' && <Sheet title={t('ui.integrations.bridges')} onClose={() => { setModal(null); setBridgeFocus(undefined); }} wide><BridgePanel api={api.bridges} initialEndpoint={bridgeFocus} workspacePath={repo?.path} conversationId={repo?.localConversationId} openExternal={url => void api.openExternal(url).catch(() => {})} /></Sheet>}
+    {modal === 'bridges' && <Sheet title={t('ui.integrations.bridges')} onClose={() => { setModal(null); setBridgeFocus(undefined); }} wide><BridgePanel api={api.bridges} initialEndpoint={bridgeFocus} workspacePath={archived ? undefined : repo?.path} conversationId={archived ? undefined : repo?.localConversationId} openExternal={url => void api.openExternal(url).catch(() => {})} /></Sheet>}
     <footer className="statusbar" data-part="statusbar"><span>{repo ? <><span title={t('ui.branch.worktree', { branch: repo.branch })}><GitBranch size={12} />{currentBranch || t('ui.repo.detached')}</span><span className="statusbar-separator">·</span>{repo.path}</> : <button className="welcome-settings" data-part="settings-open" aria-label={t('ui.settings.title')} title={t('ui.settings.open', { shortcut: settingsShortcut })} onClick={openSettings}><Settings2 size={13} />{t('ui.settings.title')}<kbd>{settingsShortcut}</kbd></button>}</span><span>{busy ? <><LoaderCircle size={12} className="spin" />{t(busy)}</> : running ? t('ui.status.agentWorking') : runtimeBusy ? t('ui.status.workspaceBusy') : notice ? <><Check size={12} />{t(notice.key, notice.params)}</> : t('ui.status.ready')}<span className="statusbar-separator">·</span>{info?.version ? `Agent Git ${info.version}` : infoLoading ? t('ui.status.loading') : t('ui.status.unavailable')}</span></footer>
     {modal === 'delete-conversation' && <Sheet title={t('ui.chat.deleteConversation')} subtitle={deleteTarget ?? ''} onClose={() => setModal(null)}><div className="sheet-body"><p>{t('ui.chat.deleteQuestion')}</p></div><div className="sheet-footer"><button className="button" onClick={() => setModal(null)}>{t('ui.common.cancel')}</button><div><button className="button" disabled={deletionLocked} onClick={() => void deleteConversation(false)}>{t('ui.chat.keepWorktree')}</button><button className="button danger" disabled={deletionLocked} onClick={() => void deleteConversation(true)}>{t('ui.chat.removeWorktree')}</button></div></div></Sheet>}
     {modal === 'migrate-storage' && <Sheet title={t('ui.chat.migrateStorageTitle')} onClose={() => setModal(null)}><div className="sheet-body"><p>{t('ui.chat.migrateStorageQuestion')}</p>{storageInfo && !storageInfo.resumableThread && <p className="form-note branch-delete-warning" role="alert">{t('ui.chat.migrateStorageClaudeWarning')}</p>}{conversations.historyError && <p className="approval-error" role="alert">{conversations.historyError}</p>}</div><div className="sheet-footer"><button className="button" onClick={() => setModal(null)} disabled={migratePending}>{t('ui.common.cancel')}</button>{!conversations.ready && conversations.historyError ? <button className="button primary" disabled={migratePending} onClick={() => void conversations.recoverStorageMigration().then(result => { if (result) { setModal(null); setStorageInfo(null); setNotice({ key: 'ui.chat.migrateStorageRecovered' }); } })}>{t('ui.chat.migrateStorageRecover')}</button> : <button className="button primary" disabled={migrationLocked || migratePending || !storageInfo?.eligible} onClick={() => void migrateStorage()}>{t('ui.chat.migrateStorageConfirm')}</button>}</div></Sheet>}
-    {modal === 'delete-branch' && branchDelete && <Sheet title={t('ui.branch.deleteTitle', { branch: branchDelete.name })} onClose={() => setModal(null)}><div className="sheet-body"><p>{t('ui.branch.deleteQuestion')}</p>{branchDelete.merged === false && <p className="form-note branch-delete-warning" role="alert">{t('ui.branch.deleteUnmerged')}</p>}{branchDelete.upstream && <label className="checkbox-label"><input type="checkbox" checked={deleteRemote} onChange={event => setDeleteRemote(event.target.checked)} />{t('ui.branch.deleteRemote', { remote: branchDelete.upstream })}</label>}</div><div className="sheet-footer"><span /><div><button className="button" onClick={() => setModal(null)}>{t('ui.common.cancel')}</button><button className="button danger" disabled={locked} onClick={() => removeBranch()}><Trash2 size={14} />{t('ui.branch.confirmDelete')}</button></div></div></Sheet>}
+    {modal === 'delete-branch' && branchDelete && <Sheet title={t('ui.branch.deleteTitle', { branch: branchDelete.name })} onClose={() => setModal(null)}><div className="sheet-body"><p>{t('ui.branch.deleteQuestion')}</p>{branchDelete.merged === false && <p className="form-note branch-delete-warning" role="alert">{t('ui.branch.deleteUnmerged')}</p>}{branchDelete.upstream && <label className="checkbox-label"><input type="checkbox" checked={deleteRemote} onChange={event => setDeleteRemote(event.target.checked)} />{t('ui.branch.deleteRemote', { remote: branchDelete.upstream })}</label>}</div><div className="sheet-footer"><span /><div><button className="button" onClick={() => setModal(null)}>{t('ui.common.cancel')}</button><button className="button danger" disabled={mutationLocked} onClick={() => removeBranch()}><Trash2 size={14} />{t('ui.branch.confirmDelete')}</button></div></div></Sheet>}
     {modal === 'settings' && <Sheet title={t('ui.settings.title')} subtitle={t('ui.settings.subtitle')} onClose={() => setModal(null)} wide>
       <div className="settings-tabs" role="tablist" aria-label={t('ui.settings.categories')} onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -1541,7 +1558,7 @@ export default function App() {
             </select>
             <p className="subtle">{t(inputSaving ? 'ui.settings.inputSaving' : 'ui.settings.inputHelp')}</p>
           </div>
-          {repo && <CommitSigningSettings key={repo.path} api={api} workspacePath={repo.path} askingAgent={agentPending || conversations.loading || conversationSelecting} onAskAgent={() => void startSigningAssistant()} />}
+          {repo && !archived && <CommitSigningSettings key={repo.path} api={api} workspacePath={repo.path} askingAgent={agentPending || conversations.loading || conversationSelecting} onAskAgent={() => void startSigningAssistant()} />}
         </div>
         <div className="sheet-footer settings-general-footer"><span className="subtle">{t('ui.settings.savedAutomatically')}</span><button className="button" onClick={() => setModal(null)}>{t('ui.settings.done')}</button></div>
       </> : settingsTab === 'sidecar' ? <>
@@ -1554,14 +1571,14 @@ export default function App() {
     </Sheet>}
     {modal === 'commit' && <Sheet title={t('ui.commit.title')} subtitle={t('ui.commit.summary', { steps: commitSteps.length, files: commitFiles.length })} onClose={() => setModal(null)}>
       <div className="sheet-body">{aiDraftError && <p className="form-note ai-draft-error" role="alert">{aiDraftError}</p>}<div className="field-with-ai"><label className="field-label" htmlFor="commit-message">{t('ui.commit.message')}</label><div className="field-ai-action"><AiDraftButton label={aiLabels.generateCommit} help={aiLabels.generateCommitHelp} generating={aiDraft === 'commit-message'} disabled={!!aiDraft} onGenerate={() => void generateDraft('commit-message')} onStop={() => void api.ai.cancel()} /></div><textarea id="commit-message" className="form-textarea" value={commitMessage} onChange={event => setCommitMessage(event.target.value)} placeholder={t('ui.commit.messagePlaceholder')} rows={3} autoFocus /></div>
-        <div className="commit-signing"><label className="signing-toggle" title={commitSigningReady && !commitSigning?.configured ? t('ui.signing.keyRequired') : undefined}><input type="checkbox" checked={commitSigningReady && !!commitSigning?.sign} disabled={locked || !commitSigningReady || !commitSigning?.configured} onChange={event => setCommitSigning(current => current && { ...current, sign: event.target.checked })} />{t('ui.signing.signCommit')}</label></div>
+        <div className="commit-signing"><label className="signing-toggle" title={commitSigningReady && !commitSigning?.configured ? t('ui.signing.keyRequired') : undefined}><input type="checkbox" checked={commitSigningReady && !!commitSigning?.sign} disabled={mutationLocked || !commitSigningReady || !commitSigning?.configured} onChange={event => setCommitSigning(current => current && { ...current, sign: event.target.checked })} />{t('ui.signing.signCommit')}</label></div>
         <div className="commit-step-list">{commitSteps.map(step => <div key={step.id}><CircleDot size={13} /><span>{step.title}</span><small>{actorLabel(step.actor)}</small></div>)}</div><p className="form-note">{t('ui.commit.help')}</p>
       </div>
-      <div className="sheet-footer"><span className="subtle" title={t('ui.branch.worktree', { branch: repo?.branch ?? '' })}><GitBranch size={13} />{currentBranch}</span><div><button className="button" onClick={() => setModal(null)}>{t('ui.common.cancel')}</button><button className="button primary" disabled={locked || !commitMessage.trim() || !commitSigningReady} onClick={() => void commitSelectedSteps()}><GitCommitHorizontal size={14} />{t('ui.git.commit')}</button></div></div>
+      <div className="sheet-footer"><span className="subtle" title={t('ui.branch.worktree', { branch: repo?.branch ?? '' })}><GitBranch size={13} />{currentBranch}</span><div><button className="button" onClick={() => setModal(null)}>{t('ui.common.cancel')}</button><button className="button primary" disabled={mutationLocked || !commitMessage.trim() || !commitSigningReady} onClick={() => void commitSelectedSteps()}><GitCommitHorizontal size={14} />{t('ui.git.commit')}</button></div></div>
     </Sheet>}
-    {modal === 'switch' && branchTarget && <Sheet title={t('ui.branch.switchChanges')} subtitle={t('ui.branch.switchChangesHelp', { branch: branchTarget.name })} onClose={() => setModal(null)}><div className="sheet-body branch-switch-body"><button className="branch-switch-option" disabled={workspaceLocked} onClick={() => switchBranch('carry')}><span><GitBranch size={16} /><strong>{t('ui.branch.carry')}</strong></span><small>{t('ui.branch.carryHelp')}</small></button><button className="branch-switch-option" disabled={workspaceLocked} onClick={() => switchBranch('hide')}><span><Files size={16} /><strong>{t('ui.branch.hide')}</strong></span><small>{t('ui.branch.hideHelp')}</small></button></div></Sheet>}
-    {modal === 'sync-base' && baseSync && <Sheet title={t('ui.git.syncBaseTitle', { branch: baseSync.status.branch })} subtitle={`${baseSync.status.remote}/${baseSync.status.branch}`} onClose={() => { setModal(null); setBaseSync(null); }}><div className="sheet-body"><p className="form-note">{t('ui.git.syncBaseHelp', { count: baseSync.status.behind, remote: baseSync.status.remote, branch: baseSync.status.branch })}</p></div><div className="sheet-footer"><span /><div><button className="button" disabled={agentPending} onClick={() => void continueAfterBaseCheck(false)}>{t('ui.git.syncBaseSkip')}</button><button className="button primary" disabled={agentPending || locked} onClick={() => void continueAfterBaseCheck(true)}>{t('ui.git.syncBaseAction')}</button></div></div></Sheet>}
-    {modal === 'rebase' && rebaseTarget && <Sheet title={t('ui.git.rebaseTitle')} subtitle={`${rebaseTarget.remote}/${rebaseTarget.branch}`} onClose={() => setModal(null)}><div className="sheet-body"><p className="form-note">{t('ui.git.rebaseHelp', rebaseTarget)}</p></div><div className="sheet-footer"><span /><div><button className="button" onClick={() => setModal(null)}>{t('ui.common.cancel')}</button><button className="button primary" disabled={locked || dirty || pendingSteps.length > 0 || !!repo?.files.length || !conversations.ready || models.loading} onClick={() => void rebaseWithAgent()}>{t('ui.git.rebaseAction')}</button></div></div></Sheet>}
+    {modal === 'switch' && branchTarget && <Sheet title={t('ui.branch.switchChanges')} subtitle={t('ui.branch.switchChangesHelp', { branch: branchTarget.name })} onClose={() => setModal(null)}><div className="sheet-body branch-switch-body"><button className="branch-switch-option" disabled={workspaceMutationLocked} onClick={() => switchBranch('carry')}><span><GitBranch size={16} /><strong>{t('ui.branch.carry')}</strong></span><small>{t('ui.branch.carryHelp')}</small></button><button className="branch-switch-option" disabled={workspaceLocked} onClick={() => switchBranch('hide')}><span><Files size={16} /><strong>{t('ui.branch.hide')}</strong></span><small>{t('ui.branch.hideHelp')}</small></button></div></Sheet>}
+    {modal === 'sync-base' && baseSync && <Sheet title={t('ui.git.syncBaseTitle', { branch: baseSync.status.branch })} subtitle={`${baseSync.status.remote}/${baseSync.status.branch}`} onClose={() => { setModal(null); setBaseSync(null); }}><div className="sheet-body"><p className="form-note">{t('ui.git.syncBaseHelp', { count: baseSync.status.behind, remote: baseSync.status.remote, branch: baseSync.status.branch })}</p></div><div className="sheet-footer"><span /><div><button className="button" disabled={agentPending} onClick={() => void continueAfterBaseCheck(false)}>{t('ui.git.syncBaseSkip')}</button><button className="button primary" disabled={agentPending || mutationLocked} onClick={() => void continueAfterBaseCheck(true)}>{t('ui.git.syncBaseAction')}</button></div></div></Sheet>}
+    {modal === 'rebase' && rebaseTarget && <Sheet title={t('ui.git.rebaseTitle')} subtitle={`${rebaseTarget.remote}/${rebaseTarget.branch}`} onClose={() => setModal(null)}><div className="sheet-body"><p className="form-note">{t('ui.git.rebaseHelp', rebaseTarget)}</p></div><div className="sheet-footer"><span /><div><button className="button" onClick={() => setModal(null)}>{t('ui.common.cancel')}</button><button className="button primary" disabled={mutationLocked || dirty || pendingSteps.length > 0 || !!repo?.files.length || !conversations.ready || models.loading} onClick={() => void rebaseWithAgent()}>{t('ui.git.rebaseAction')}</button></div></div></Sheet>}
     {modal === 'clone' && <Sheet title={t('ui.repo.add')} subtitle={t('ui.repo.addHelp')} onClose={() => setModal(null)}><div className="sheet-body repository-add-options"><button className="repository-add-option" onClick={() => { setModal(null); void open(); }}><FolderOpen size={17} /><span><strong>{t('ui.repo.openLocal')}</strong><small>{t('ui.repo.openLocalHelp')}</small></span></button><div className="repository-clone-option"><label className="field-label" htmlFor="clone-url">{t('ui.repo.clone')}</label><div><input id="clone-url" className="form-input" autoFocus value={cloneUrl} placeholder={t('ui.repo.clonePlaceholder')} onChange={event => setCloneUrl(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void cloneRepository(); }} /><button className="button primary" disabled={!cloneUrl.trim() || !!busy} onClick={() => void cloneRepository()}>{t('ui.repo.clone')}</button></div><small>{t('ui.repo.cloneHelp')}</small></div></div></Sheet>}
     {modal === 'start-branch' && branchStart && <Sheet title={navigation.mainBranchTitle} subtitle={currentBranch} onClose={closeBranchDialog}>
       <div className="sheet-body"><p className="form-note">{navigation.mainBranchHelp}</p></div>
@@ -1581,7 +1598,7 @@ export default function App() {
         </select><p id="branch-carry-help" className="subtle">{t(branchCarry === 'leave' ? 'ui.branch.leaveHelp' : branchBase === 'main' ? 'ui.branch.carryMainHelp' : 'ui.branch.carryCurrentHelp')}</p></div></>}
         {branchError && <p className="branch-create-error" role="alert">{branchError}</p>}
       </div>
-      <div className="sheet-footer"><span /><div><button className="button" disabled={branchCreating} onClick={closeBranchDialog}>{t('ui.common.cancel')}</button><button className="button primary" disabled={workspaceLocked || branchCreating || branchNaming || !isValidBranchName(branchName.trim()) || !branchBase || !branchCarry || (!branchStart && branchBase === 'main' && !mainBranchAvailable)} onClick={() => void createBranch()}>{t('ui.branch.create')}</button></div></div>
+      <div className="sheet-footer"><span /><div><button className="button" disabled={branchCreating} onClick={closeBranchDialog}>{t('ui.common.cancel')}</button><button className="button primary" disabled={workspaceMutationLocked || branchCreating || branchNaming || !isValidBranchName(branchName.trim()) || !branchBase || !branchCarry || (!branchStart && branchBase === 'main' && !mainBranchAvailable)} onClick={() => void createBranch()}>{t('ui.branch.create')}</button></div></div>
     </Sheet>}
     {modal === 'pr' && <Sheet title={t('ui.pr.create')} subtitle={t('ui.pr.subtitle', { branch: currentBranch ?? '' })} onClose={() => setModal(null)}>
       <div className="sheet-body">
@@ -1598,7 +1615,7 @@ export default function App() {
         <label className="checkbox-label"><input type="checkbox" checked={draft} onChange={event => setDraft(event.target.checked)} />{t('ui.pr.draft')}</label>
         <p className="form-note">{t('ui.pr.help')}</p>
       </div>
-      <div className="sheet-footer"><span /><div><button className="button" onClick={() => setModal(null)}>{t('ui.common.cancel')}</button><button className="button primary" disabled={locked || !!aiDraft || !prTitle.trim()} onClick={() => void createPullRequest()}><GitPullRequest size={14} />{t(draft ? 'ui.pr.createDraft' : 'ui.pr.createReady')}</button></div></div>
+      <div className="sheet-footer"><span /><div><button className="button" onClick={() => setModal(null)}>{t('ui.common.cancel')}</button><button className="button primary" disabled={mutationLocked || !!aiDraft || !prTitle.trim()} onClick={() => void createPullRequest()}><GitPullRequest size={14} />{t(draft ? 'ui.pr.createDraft' : 'ui.pr.createReady')}</button></div></div>
     </Sheet>}
   </div>;
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ConversationRegistry } from '../src/main/conversation-registry';
-import { DesktopMcpRouter } from '../src/main/desktop-mcp-router';
+import { assertArchiveMcpAccess, DesktopMcpRouter } from '../src/main/desktop-mcp-router';
 import { DeferredActions } from '../src/main/deferred-actions';
 import type { ConversationRuntime } from '../src/main/conversation-runtime';
 import type { WorkspaceConversations } from '../src/main/workspace-conversations';
@@ -10,11 +10,12 @@ import type { AgentState, ApprovalRequest } from '../src/shared/types';
 
 function fixture(options: { gate?: () => Promise<'allow' | 'deny'>; execute?: (name: string, runtime?: ConversationRuntime) => Promise<unknown>; validateDiscordTarget?: (expected: { workspacePath: string; conversationId: string }) => Promise<void> } = {}) {
   let path = '/first';
+  const archived = new Set<string>();
   const view = (fixed?: string): WorkspaceConversations => ({
     context: () => ({ workspacePath: fixed ?? path, conversationId: fixed ?? path }),
     root: '/repository',
     worktrees: { get: async (_root: string, id: string) => id === '/second' || id === 'legacy-second' ? { id: '/second' } : id === '/first' ? { id: '/first' } : undefined },
-    get repository() { return { currentPath: fixed ?? path }; },
+    get repository() { return { currentPath: fixed ?? path, archived: archived.has(fixed ?? path) ? { reason: 'head-changed', archivedAt: '2026-12-08T10:00:00Z', previousHead: 'before', currentHead: 'after' } : undefined }; },
     forkCurrent: () => view(path),
     present: value => value,
   } as WorkspaceConversations);
@@ -46,8 +47,60 @@ function fixture(options: { gate?: () => Promise<'allow' | 'deny'>; execute?: (n
     validateDiscordTarget: options.validateDiscordTarget,
   });
   const select = (next: string) => { path = next; return runtimes.select(); };
-  return { runtimes, router, select, calls, idles, gated, approvals, setGate: (decision: 'allow' | 'deny') => { gateDecision = decision; } };
+  return { runtimes, router, select, calls, idles, gated, approvals, archived, setGate: (decision: 'allow' | 'deny') => { gateDecision = decision; } };
 }
+
+test('archived MCP conversations reject writes before approval while remaining readable and navigable', async () => {
+  const { router, select, archived, calls, gated } = fixture();
+  select('/first'); archived.add('/first');
+  for (const [name, args] of [
+    ['git_commit', { stepIds: ['step-1'], message: 'Save changes' }],
+    ['step_summary_set', { stepId: 'step-1', summary: 'Changed title' }],
+    ['agent_send', { prompt: 'Continue working' }],
+    ['diff_explanation_add', { workspacePath: '/first', threadId: 'explanation-1', text: 'New text' }],
+    ['memory_write', { scope: 'conversation', key: 'decision', content: 'New data' }],
+    ['github_cli', { args: ['pr', 'create'], intent: 'write' }],
+  ] as Array<[string, Record<string, unknown>]>) {
+    await assert.rejects(router.dispatch(name, args), /archived|归档/);
+    await assert.rejects(router.dispatch(name, args, { workspacePath: '/first', session: 'trusted-session' }), /archived|归档/);
+  }
+  assert.deepEqual(gated, []);
+  assert.deepEqual(calls, []);
+  for (const [name, args] of [['conversation_read', {}], ['step_list', {}], ['diff_read', { stepIds: ['step-1'], path: 'source.ts' }], ['conversation_recover', {}], ['conversation_new', {}]] as Array<[string, Record<string, unknown>]>) await router.dispatch(name, args);
+  assert.equal(calls.length, 5);
+  assert.doesNotThrow(() => assertArchiveMcpAccess(true, 'memory_write', { scope: 'global' }));
+  assert.doesNotThrow(() => assertArchiveMcpAccess(true, 'settings_write', { theme: 'dark' }));
+  assert.doesNotThrow(() => assertArchiveMcpAccess(true, 'branch_switch', { mode: 'hide' }));
+});
+
+test('MCP archive checks repeat after approval and before deferred work runs', async () => {
+  let afterApproval!: () => void;
+  const duringApproval = fixture({ gate: async () => { afterApproval(); return 'allow'; } });
+  duringApproval.select('/first'); afterApproval = () => duringApproval.archived.add('/first');
+  await assert.rejects(duringApproval.router.dispatch('step_summary_set', { stepId: 'step-1', summary: 'Late update' }), /archived|归档/);
+  assert.deepEqual(duringApproval.calls, []);
+
+  const deferred = fixture(), current = deferred.select('/first');
+  current.agentSession.state.phase = 'running';
+  await deferred.router.dispatch('git_commit', { stepIds: ['step-1'], message: 'Deferred commit' }, { workspacePath: '/first', session: 'trusted-session' });
+  deferred.archived.add('/first'); current.agentSession.state.phase = 'idle';
+  await current.operations.drain(() => true);
+  assert.equal(current.operations.list()[0].status, 'failed');
+  assert.deepEqual(deferred.calls, []);
+});
+
+test('MCP archive recovery follows human and agent navigation scheduling', async () => {
+  const { router, select, calls, gated } = fixture();
+  const current = select('/first'); current.agentSession.state.phase = 'running';
+  await router.dispatch('conversation_recover', { id: '/second' });
+  const result = await router.dispatch('conversation_recover', {}, { workspacePath: '/first', session: 'trusted-session' }) as { deferred: boolean };
+  assert.equal(result.deferred, true);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(gated, [], 'The shared desktop recovery flow owns the required human confirmation.');
+  current.agentSession.state.phase = 'idle';
+  await current.operations.drain(() => true);
+  assert.equal(calls.length, 2);
+});
 
 test('a background MCP call executes in its bound conversation and releases its live-operation count', async () => {
   const { router, select, calls, idles } = fixture();

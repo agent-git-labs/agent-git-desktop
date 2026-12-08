@@ -87,7 +87,7 @@ test('DF-038: main turns persist the original request before either provider rec
       context: () => context, harness: () => harness, activatedHistory: () => structuredClone(history), startHistory: async () => structuredClone(history),
       data: { prompt: async () => ({ text: 'Read the attached message.txt for the complete user request.', attachments: [] }) },
       saveHistory: async (messages: CodexThreadHistory['messages']) => { history.messages = structuredClone(messages); history.thread = { ...history.thread, ...conversationTitle(history.thread, messages, 'Untitled') }; calls.push('save'); },
-      repository: { captureExternalChanges: async () => ({ steps: [] }), turnSource: async () => ({ afterTree: 'a'.repeat(40) }), checkpoint: async () => ({ steps: [] }) },
+      repository: { assertWritable: () => {}, captureExternalChanges: async () => ({ steps: [] }), turnSource: async () => ({ afterTree: 'a'.repeat(40) }), checkpoint: async () => ({ steps: [] }) },
       runOptions: () => ({ freshThread: true }), forkNotice: () => undefined, present: (repo: unknown) => repo,
     } as unknown as WorkspaceConversations;
     let finish!: () => void;

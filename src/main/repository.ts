@@ -1,8 +1,10 @@
 import { t } from './i18n';
 import { createHash, randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { chmod, cp, lstat, mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { Actor, Branch, Commit, CommitSigningSettings, CodexThreadHistory, CodexThreadSummary, FileChange, FileDiff, FilePreview, PullRequest, Repository, Step, StepHistoryBoundary, StepUndoRequest } from '../shared/types';
+import type { Actor, Branch, Commit, CommitSigningSettings, CodexThreadHistory, CodexThreadSummary, ConversationArchive, FileChange, FileDiff, FilePreview, PullRequest, Repository, Step, StepHistoryBoundary, StepUndoRequest } from '../shared/types';
 import { runCommand } from './process';
 import { isValidBranchName } from '../shared/branch-name';
 import { parseCommitMessageEnvelope } from '../shared/commit-message';
@@ -10,8 +12,9 @@ import { readCommitSigning, withCommitSigningTransaction, writeCommitSigning } f
 import { createPullRequest as createGitHubPullRequest, listPullRequests } from './github';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const execFileAsync = promisify(execFile);
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
-type State = { version: 1; repositoryPath: string; branch: string; head: string; baselineTree: string; lastTree: string; steps: Step[] };
+type State = { version: 1; repositoryPath: string; branch: string; head: string; baselineTree: string; lastTree: string; steps: Step[]; archived?: ConversationArchive };
 type ChangedPath = FileChange & { previousPath?: string };
 export type TreeFileEntry = { path: string; mode: string; type: string; object: string };
 export type TreeFileChangeIdentity = { path: string; before: TreeFileEntry | null; after: TreeFileEntry | null };
@@ -22,6 +25,13 @@ export interface CarrySnapshot { baseTree: string; tree: string; sourceBranch: s
 export interface BranchSnapshot { head: string; baselineTree: string; tree: string; steps: Step[] }
 export type GitTarget = { remote: string; branch: string };
 export interface StepSummaryExpectation { workspacePath: string; conversationId?: string; beforeTree: string; afterTree: string; title: string; summary?: string }
+export interface StepHeadChange { workspacePath: string; branch: string; previousHead: string; currentHead: string; stepCount: number; conversationIds: string[] }
+export class StepHistoryChangedError extends Error {
+  constructor(readonly change: StepHeadChange, readonly service: RepositoryService) { super(t('repo.headChanged')); }
+}
+export class RepositoryBranchChangedError extends Error {
+  constructor(readonly expectedBranch: string, readonly actualBranch: string) { super(t('repo.branchChanged', { expected: expectedBranch, actual: actualBranch })); }
+}
 
 /** Owns one selected worktree, its private snapshots, and serialized mutations. */
 export class RepositoryService {
@@ -42,6 +52,8 @@ export class RepositoryService {
     private readonly captureHistoryBoundary?: () => Promise<StepHistoryBoundary | undefined>
   ) {}
   get currentPath(): string { return this.path; }
+  get archived(): ConversationArchive | undefined { return this.state?.archived; }
+  assertWritable(): void { if (this.archived) throw new Error(t('repo.archivedReadOnly')); }
   /** Returns the last complete observation without joining the Git operation queue. */
   readSnapshot(): { repository: Repository | null; capturedAt: string | null; pending: boolean } {
     const snapshot = this.publishedSnapshot;
@@ -52,15 +64,21 @@ export class RepositoryService {
     };
   }
   getCommitSigning(): Promise<CommitSigningSettings> { return this.serial(() => withCommitSigningTransaction(args => this.git(args), () => readCommitSigning(args => this.git(args)))); }
-  setCommitSigning(settings: CommitSigningSettings): Promise<CommitSigningSettings> { return this.serial(() => withCommitSigningTransaction(args => this.git(args), () => writeCommitSigning(args => this.git(args), settings))); }
-  headTree(): Promise<string> { return this.serial(async () => this.treeForHead(await this.head())); }
+  setCommitSigning(settings: CommitSigningSettings): Promise<CommitSigningSettings> { return this.write(() => withCommitSigningTransaction(args => this.git(args), () => writeCommitSigning(args => this.git(args), settings))); }
+  headTree(): Promise<string> { return this.serial(async () => this.treeForHead(this.archived ? this.state.head : await this.head())); }
   turnSource(): Promise<{ beforeTree: string; afterTree: string }> { return this.serial(async () => { await this.synchronize(); return { beforeTree: this.state.lastTree, afterTree: await this.snapshot() }; }); }
+  /** Resolves normal external commits and rejects an obsolete timeline before a Git operation begins. */
+  assertCurrentHead(): Promise<void> { return this.serial(async () => { await this.synchronize(); await this.assertHead(); }); }
 
   private serial<T>(action: () => Promise<T>): Promise<T> {
     ++this.pendingActions;
     const result = this.queue.then(action).finally(() => { --this.pendingActions; });
     this.queue = result.catch(() => undefined);
     return result;
+  }
+
+  private write<T>(action: () => Promise<T>): Promise<T> {
+    return this.serial(() => { this.assertWritable(); return action(); });
   }
 
   private async git(args: string[], options: { input?: string | Buffer; env?: NodeJS.ProcessEnv; timeout?: number; maxBuffer?: number } = {}): Promise<string> {
@@ -120,6 +138,7 @@ export class RepositoryService {
   }
 
   private async snapshot(): Promise<string> {
+    if (this.archived) return this.state.lastTree;
     const tree = await this.treeForHead(await this.head());
     return this.withIndex(tree, async env => {
       await this.git(['add', '--all', '--', '.'], { env, timeout: 120_000 });
@@ -132,8 +151,8 @@ export class RepositoryService {
   }
 
   private async loadState(): Promise<void> {
-    const branch = await this.branch();
-    if (this.expectedBranch && branch !== this.expectedBranch) throw new Error(t('repo.headChanged'));
+    const actualBranch = await this.branch();
+    const branch = this.expectedBranch ?? actualBranch;
     const head = await this.head();
     this.stateFile = join(this.directory, `${hash(branch).slice(0, 20)}.json`);
     try {
@@ -142,11 +161,14 @@ export class RepositoryService {
       this.state = parsed;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (branch !== actualBranch) throw new RepositoryBranchChangedError(branch, actualBranch);
       const tree = await this.treeForHead(head);
       this.state = { version: 1, repositoryPath: this.path, branch, head, baselineTree: tree, lastTree: tree, steps: [] };
       await this.pin(tree, `baseline-${hash(branch).slice(0, 16)}`);
       await this.persist();
     }
+    if (this.archived) return;
+    if (branch !== actualBranch) throw new RepositoryBranchChangedError(branch, actualBranch);
     await this.recoverCommit();
     await this.recoverPull();
     await this.recoverStepUndo();
@@ -168,6 +190,7 @@ export class RepositoryService {
     const oldHead = this.state.head;
     if (oldHead && head) {
       const descendant = await this.git(['merge-base', '--is-ancestor', oldHead, head]).then(() => true, () => false);
+      // Rewritten history requires archiving the original timeline, even when every Step was committed.
       if (!descendant) return;
       const commits = (await this.git(['rev-list', '--first-parent', '--reverse', `${oldHead}..${head}`])).trim().split('\n').filter(Boolean);
       const prior = structuredClone(this.state);
@@ -200,16 +223,45 @@ export class RepositoryService {
 
   private async synchronize(): Promise<void> {
     if (!this.path) throw new Error(t('repo.openFirst'));
+    if (this.archived) return;
     const branch = await this.branch();
-    if (this.expectedBranch && branch !== this.expectedBranch) throw new Error(t('repo.headChanged'));
+    if (this.expectedBranch && branch !== this.expectedBranch) throw new RepositoryBranchChangedError(this.expectedBranch, branch);
     if (branch !== this.state.branch) await this.loadState();
     else { await this.recoverCommit(); await this.recoverPull(); await this.recoverStepUndo(); await this.synchronizeHead(); }
   }
 
   private async assertHead(): Promise<void> {
-    if (await this.head() !== this.state.head || await this.branch() !== this.state.branch) {
-      throw new Error(t('repo.headChanged'));
-    }
+    this.assertWritable();
+    const branch = await this.branch(), head = await this.head();
+    if (branch !== this.state.branch) throw new RepositoryBranchChangedError(this.state.branch, branch);
+    if (head !== this.state.head) throw new StepHistoryChangedError({ workspacePath: this.path, branch, previousHead: this.state.head, currentHead: head, stepCount: this.state.steps.length, conversationIds: [...new Set(this.state.steps.flatMap(step => step.conversationId ? [step.conversationId] : []))] }, this);
+  }
+
+  /** Freezes the recorded timeline only after confirmation for this exact HEAD change. */
+  archiveHeadChange(expected: StepHeadChange): Promise<Repository> {
+    return this.serial(async () => {
+      if (!this.path) {
+        this.path = await realpath(expected.workspacePath);
+        this.directory = this.storageDirectory ?? join(resolve(this.dataDirectory), hash(this.path));
+        await this.loadState();
+      } else await this.synchronize();
+      if (this.archived) return this.refreshInternal();
+      const branch = await this.branch(), head = await this.head();
+      if (this.path !== expected.workspacePath || branch !== expected.branch || this.state.branch !== branch || this.state.head !== expected.previousHead || head !== expected.currentHead || head === this.state.head) throw new Error(t('repo.archiveChanged'));
+      const prior = this.state;
+      // Pin both ends independently so old Steps remain readable after Git maintenance.
+      const archiveRef = `archive/${hash(prior.branch).slice(0, 20)}`;
+      if (prior.head) await this.pin(prior.head, `${archiveRef}/head`);
+      await this.pin(prior.baselineTree, `${archiveRef}/baseline`); await this.pin(prior.lastTree, `${archiveRef}/last`);
+      for (const step of prior.steps) {
+        await this.pin(step.beforeTree, `archive/${hash(step.id)}/before`);
+        await this.pin(step.afterTree, `archive/${hash(step.id)}/after`);
+      }
+      if (await this.head() !== head || await this.branch() !== branch) throw new Error(t('repo.archiveChanged'));
+      this.state = { ...prior, archived: { reason: 'head-changed', archivedAt: new Date().toISOString(), previousHead: prior.head, currentHead: head } };
+      try { await this.persist(); } catch (error) { this.state = prior; throw error; }
+      return this.refreshInternal();
+    });
   }
 
   open(path: string): Promise<Repository> {
@@ -233,7 +285,7 @@ export class RepositoryService {
           catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; await cp(legacy, this.directory, { recursive: true, force: false }).catch(cause => { if (cause.code !== 'ENOENT') throw cause; }); }
         }
         await this.loadState();
-        await this.checkpointInternal(t('repo.step.existingChanges'), 'human', 'completed', 'external');
+        if (!this.archived) await this.checkpointInternal(t('repo.step.existingChanges'), 'human', 'completed', 'external');
         return await this.refreshInternal();
       } catch (error) { Object.assign(this, prior); throw error; }
     });
@@ -250,7 +302,7 @@ export class RepositoryService {
   }
 
   importBranch(snapshot: BranchSnapshot): Promise<Repository> {
-    return this.serial(async () => {
+    return this.write(async () => {
       await this.assertClean();
       if (snapshot.head !== this.state.head || this.state.steps.length) throw new Error(t('repo.invalidStepData'));
       const ids = new Map(snapshot.steps.map(step => [step.id, step.kind === 'commit' ? step.id : randomUUID()]));
@@ -295,7 +347,7 @@ export class RepositoryService {
   }
 
   importCarry(carry: CarrySnapshot): Promise<Repository> {
-    return this.serial(async () => {
+    return this.write(async () => {
       await this.assertClean();
       if (!carry || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(carry.baseTree) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(carry.tree) || typeof carry.sourceBranch !== 'string') throw new Error(t('repo.invalidStepData'));
       const beforeTree = await this.treeForHead(this.state.head);
@@ -337,6 +389,7 @@ export class RepositoryService {
     return this.serial(async () => {
       await this.synchronize();
       if (!id || id.length > 256 || id.includes('\0')) throw new Error(t('harness.invalidThreadHistory'));
+      if (this.archived) { this.conversationId = id; return this.refreshInternal(); }
       const prior = this.state;
       const steps = prior.steps.map(step => !step.conversationId || (previousId && step.conversationId === previousId) ? { ...step, conversationId: id } : step);
       this.state = { ...prior, steps };
@@ -348,6 +401,7 @@ export class RepositoryService {
 
   captureExternalChanges(): Promise<Repository> {
     return this.serial(async () => {
+      if (this.archived) return this.refreshInternal();
       await this.synchronize(); await this.assertHead();
       const tree = await this.snapshot(); if (tree === this.state.lastTree) return this.refreshInternal();
       const latest = this.state.steps.at(-1);
@@ -446,7 +500,7 @@ export class RepositoryService {
 
   private async refreshInternal(): Promise<Repository> {
     await this.synchronize();
-    const head = await this.head();
+    const head = this.archived ? this.state.head : await this.head();
     const currentTree = await this.snapshot();
     const mergeBase = head ? (await this.optionalGit(['rev-parse', '--verify', '--quiet', 'refs/heads/main']) ? 'main' : 'HEAD') : '';
     const [files, names, branchOutput, mergedOutput, log, remoteStatus] = await Promise.all([
@@ -454,8 +508,8 @@ export class RepositoryService {
       this.git(['ls-tree', '-r', '--name-only', '-z', currentTree]),
       this.git(['for-each-ref', '--format=%(refname:short)%00%(HEAD)%00%(refname)%00%(upstream:short)', 'refs/heads', 'refs/remotes']),
       mergeBase ? this.git(['for-each-ref', '--format=%(refname:short)', '--merged', mergeBase, 'refs/heads']) : Promise.resolve(''),
-      head ? this.git(['log', '-30', '--format=%H%x00%h%x00%s%x00%an%x00%aI%x00%P', 'HEAD']) : Promise.resolve(''),
-      this.remoteStatus()
+      head ? this.git(['log', '-30', '--format=%H%x00%h%x00%s%x00%an%x00%aI%x00%P', head]) : Promise.resolve(''),
+      this.archived ? Promise.resolve({ ahead: 0, behind: 0, gitAvailability: { fetch: false, pull: false, push: false } }) : this.remoteStatus()
     ]);
     const merged = new Set(mergedOutput.trim().split('\n').filter(Boolean));
     const branches: Branch[] = branchOutput.trim().split('\n').filter(Boolean).map(line => {
@@ -466,7 +520,7 @@ export class RepositoryService {
     const commits: Commit[] = log.trim().split('\n').filter(Boolean).map(line => {
       const [sha, shortSha, subject, author, date, parents] = line.split('\0'); return { sha, shortSha, subject, author, date, parents: parents ? parents.split(' ') : [] };
     });
-    const repository: Repository = { path: this.path, name: basename(this.path), branch: await this.branch(), head, ...remoteStatus, files, filePaths: names.split('\0').filter(Boolean), branches, commits, steps: structuredClone(this.state.steps) };
+    const repository: Repository = { path: this.path, name: basename(this.path), branch: this.archived ? this.state.branch : await this.branch(), head, ...remoteStatus, files, filePaths: names.split('\0').filter(Boolean), branches, commits, steps: structuredClone(this.state.steps), ...(this.archived ? { archived: structuredClone(this.archived) } : {}) };
     this.publishedSnapshot = { repository: structuredClone(repository), capturedAt: new Date().toISOString() };
     return repository;
   }
@@ -501,6 +555,13 @@ export class RepositoryService {
   }
 
   private async fileBytes(path: string): Promise<Buffer> {
+    if (this.archived) {
+      if (!path || isAbsolute(path) || path.includes('\0') || path.split('/').some(part => part === '..' || part.toLowerCase() === '.git')) throw new Error(t('repo.invalidPath'));
+      const object = (await this.git(['rev-parse', '--verify', `${this.state.lastTree}:${path}`])).trim();
+      if ((await this.git(['cat-file', '-t', object])).trim() !== 'blob') throw new Error(t('repo.regularFileRequired'));
+      if (Number((await this.git(['cat-file', '-s', object])).trim()) > MAX_FILE_BYTES) throw new Error(t('repo.readSizeLimit'));
+      return (await execFileAsync('git', ['cat-file', 'blob', object], { cwd: this.path, encoding: 'buffer', maxBuffer: MAX_FILE_BYTES, timeout: 30_000 })).stdout;
+    }
     const full = await this.safePath(path); const info = await stat(full);
     if (!info.isFile()) throw new Error(t('repo.regularFileRequired'));
     if (info.size > MAX_FILE_BYTES) throw new Error(t('repo.editorSizeLimit'));
@@ -545,7 +606,7 @@ export class RepositoryService {
   }
 
   saveFile(path: string, content: string, expectedContent?: string | null): Promise<Repository> {
-    return this.serial(async () => {
+    return this.write(async () => {
       await this.synchronize(); await this.assertHead();
       const bytes = Buffer.from(content, 'utf8');
       if (bytes.length > MAX_FILE_BYTES) throw new Error(t('repo.editorSizeLimit'));
@@ -579,11 +640,11 @@ export class RepositoryService {
   }
 
   checkpoint(title = t('repo.step.savedChanges'), actor: Actor = 'human', outcome: Step['outcome'] = 'completed', source: Step['source'] = actor === 'human' ? 'manual' : 'agent', turnContext?: Step['turnContext']): Promise<Repository> {
-    return this.serial(async () => { await this.synchronize(); await this.checkpointInternal(title, actor, outcome, source, turnContext); return this.refreshInternal(); });
+    return this.write(async () => { await this.synchronize(); await this.checkpointInternal(title, actor, outcome, source, turnContext); return this.refreshInternal(); });
   }
 
   renameStep(id: string, title: string, allowAgent = false): Promise<Repository> {
-    return this.serial(async () => {
+    return this.write(async () => {
       await this.synchronize();
       const step = this.state.steps.find(item => item.id === id);
       if (!step) throw new Error(t('repo.stepsMissing'));
@@ -599,7 +660,7 @@ export class RepositoryService {
 
   /** Undo one recorded delta without moving HEAD or writing to the user's index. */
   undoStep(request: StepUndoRequest): Promise<Repository> {
-    return this.serial(async () => {
+    return this.write(async () => {
       if (!request || !['revert', 'discard'].includes(request.action) || typeof request.stepId !== 'string') throw new Error(t('repo.invalidStepUndo'));
       await this.synchronize(); await this.assertHead();
       const step = this.selectSteps([request.stepId])[0];
@@ -688,7 +749,7 @@ export class RepositoryService {
   }
 
   setStepSummary(id: string, title: string, summary: string, expected: StepSummaryExpectation): Promise<Repository> {
-    return this.serial(async () => {
+    return this.write(async () => {
       await this.synchronize();
       const step = this.selectSteps([id])[0];
       if (this.path !== expected.workspacePath || step.conversationId !== expected.conversationId || step.beforeTree !== expected.beforeTree || step.afterTree !== expected.afterTree || step.title !== expected.title || step.summary !== expected.summary) throw new Error('The Step changed while its summary was being generated. Try again.');
@@ -725,7 +786,7 @@ export class RepositoryService {
   private async selectedTrees(ids: string[]): Promise<{ before: string; after: string; steps: Step[] }> {
     const selected = this.selectSteps(ids), children = new Set(selected.filter(step => step.kind === 'commit').flatMap(step => step.childStepIds ?? []));
     const steps = selected.filter(step => !children.has(step.id));
-    if (!steps.length) return { before: await this.treeForHead(await this.head()), after: await this.snapshot(), steps };
+    if (!steps.length) return { before: await this.treeForHead(this.archived ? this.state.head : await this.head()), after: await this.snapshot(), steps };
     const before = steps[0].beforeTree;
     if (steps.every((step, index) => index === 0 || steps[index - 1].afterTree === step.beforeTree)) return { before, after: steps.at(-1)!.afterTree, steps };
     const after = await this.withIndex(before, async env => {
@@ -930,7 +991,7 @@ export class RepositoryService {
   }
 
   commitSteps(ids: string[], message: string, signingEnabled?: boolean): Promise<Repository> {
-    return this.serial(async () => {
+    return this.write(async () => {
       if (signingEnabled !== undefined && typeof signingEnabled !== 'boolean') throw new Error('Invalid commit signing option.');
       await this.synchronize(); await this.assertHead();
       if (!message.trim()) throw new Error(t('repo.commitMessageRequired'));
@@ -1014,7 +1075,7 @@ export class RepositoryService {
   }
 
   createBranch(name: string): Promise<Repository> {
-    return this.serial(async () => {
+    return this.write(async () => {
       if (typeof name !== 'string' || !isValidBranchName(name)) throw new Error(t('repo.invalidBranch'));
       try { await this.git(['check-ref-format', '--branch', name]); }
       catch { throw new Error(t('repo.invalidBranch')); }
@@ -1024,7 +1085,7 @@ export class RepositoryService {
   }
 
   checkoutBranch(name: string, mode?: 'carry' | 'hide'): Promise<Repository> {
-    return this.serial(async () => {
+    return this.write(async () => {
       await this.synchronize();
       const sourceBranch = this.state.branch;
       if (!mode) { await this.assertClean(); await this.switchTarget(name); return this.refreshInternal(); }
@@ -1093,7 +1154,7 @@ export class RepositoryService {
   }
 
   deleteBranch(name: string, options: { deleteRemote?: boolean } = {}): Promise<Repository> {
-    return this.serial(async () => {
+    return this.write(async () => {
       if (typeof name !== 'string' || !isValidBranchName(name)) throw new Error(t('repo.invalidBranch'));
       try { await this.git(['check-ref-format', '--branch', name]); }
       catch { throw new Error(t('repo.invalidBranch')); }
@@ -1118,9 +1179,10 @@ export class RepositoryService {
   }
 
   gitOperation(operation: 'fetch' | 'pull' | 'push', target?: { remote: string; branch: string }): Promise<Repository> {
-    return this.serial(async () => {
+    return this.write(async () => {
       if (!['fetch', 'pull', 'push'].includes(operation)) throw new Error(t('repo.unsupportedOperation'));
       await this.synchronize();
+      if (operation === 'push') await this.assertHead();
       if (operation === 'pull') {
         await this.assertHead();
         if (this.state.steps.some(step => step.pull && !step.commitSha)) return this.refreshInternal();
@@ -1146,7 +1208,7 @@ export class RepositoryService {
         await this.synchronizeHead(); return this.refreshInternal();
       }
       const args = operation === 'fetch' ? ['fetch', '--all', '--prune'] : target
-        ? ['push', target.remote, `HEAD:refs/heads/${target.branch}`]
+        ? ['push', target.remote, `${this.state.head}:refs/heads/${target.branch}`]
         : await this.optionalGit(['rev-parse', '--abbrev-ref', '@{upstream}']) ? ['push'] : ['push', '--set-upstream', 'origin', await this.branch()];
       await this.git(args, { timeout: 120_000, ...(target && operation === 'push' ? { env: { LC_ALL: 'C' } } : {}) });
       await this.synchronizeHead(); return this.refreshInternal();
@@ -1171,6 +1233,7 @@ export class RepositoryService {
    */
   baseStatus(logicalBranch: string, remote = 'origin'): Promise<{ remote: string; branch: string; behind: number; head: string } | undefined> {
     return this.serial(async () => {
+      if (this.archived) return undefined;
       await this.synchronize();
       if (this.state.steps.some(step => step.pull && !step.commitSha)) return undefined;
       if (!remote || remote.startsWith('-') || /[\s\u0000-\u001f\u007f]/.test(remote) || !(await this.optionalGit(['remote', 'get-url', '--', remote])).trim()) return undefined;
@@ -1192,7 +1255,7 @@ export class RepositoryService {
    * rewrite). Conflicts stay in that Step for a separate resolution Step.
    */
   syncBase(target: GitTarget, expectedHead: string): Promise<Repository> {
-    return this.serial(async () => {
+    return this.write(async () => {
       await this.synchronize(); await this.assertHead();
       if (!target.remote || target.remote.startsWith('-') || /[\s\u0000-\u001f\u007f]/.test(target.remote) || !target.branch || target.branch.startsWith('-')) throw new Error(t('repo.invalidBranch'));
       await this.git(['check-ref-format', `refs/heads/${target.branch}`]);
@@ -1223,14 +1286,14 @@ export class RepositoryService {
   }
 
   createPullRequest(input: { title: string; body: string; draft: boolean }): Promise<string> {
-    return this.serial(async () => {
+    return this.write(async () => {
       await this.synchronize();
       return createGitHubPullRequest(this.path, input);
     });
   }
 
   updateStepComments(ids: string[], comments: { path: string; comment: string }[]): Promise<Repository> {
-    return this.serial(async () => {
+    return this.write(async () => {
       await this.synchronize(); this.selectSteps(ids); const selected = new Set(ids);
       const byPath = new Map(comments.map(comment => [comment.path, comment.comment.trim()]));
       const prior = this.state;

@@ -90,7 +90,9 @@ jobs:
       - name: Smoke test the packaged application and MCP bridge
         env:
           AGENT_GIT_EXECUTABLE: ${{ github.workspace }}/${{ env.APP_DIRECTORY }}/Contents/MacOS/Agent Git
-        run: npm run smoke:mcp-approval
+        run: |
+          npm run smoke:mcp-approval
+          npm run smoke:head-archive
       - name: Build the unsigned disk image from the verified application
         run: npm run package:dmg -- --"$PACKAGE_ARCH" --prepackaged "$APP_DIRECTORY"
       - name: Verify and rename the disk image

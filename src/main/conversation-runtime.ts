@@ -172,6 +172,7 @@ export class ConversationRuntime {
   }
 
   validateRequest(input: AgentRequest) {
+    this.conversations.repository.assertWritable();
     if (this.harnessSwitching) throw new Error('The harness is being changed. Send the message again when the switch completes.');
     if (!input || !['codex', 'claude'].includes(input.harness)) throw new Error('Invalid agent harness.');
     if (input.harness !== this.conversations.harness()) throw new Error('The selected harness changed before this message could start. Choose it again and resend.');
@@ -191,6 +192,7 @@ export class ConversationRuntime {
     let mainTurnId: string | undefined;
     this.setBusy(true); this.stopRequested = false;
     try {
+      this.conversations.repository.assertWritable();
       const context = this.conversations.context();
       const history = await this.conversations.startHistory();
       const savedMessages = new Map(history.messages.map(message => [message.id, message]));

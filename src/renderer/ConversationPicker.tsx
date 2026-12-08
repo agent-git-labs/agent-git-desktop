@@ -6,6 +6,7 @@ import { useI18n } from './i18n';
 import { useNavigationLabels } from './navigation-i18n';
 import { useAiLabels } from './ai-labels';
 import './navigation.css';
+import { useArchiveLabels } from './archive-labels';
 
 interface Props {
   repositoryPath?: string;
@@ -17,6 +18,7 @@ interface Props {
   historyError: string;
   listError: string;
   locked: boolean;
+  readOnly?: boolean;
   runtimes?: ConversationRuntimeStatus[];
   onReviewApproval?: () => void;
   select: (id: string | null) => void;
@@ -45,6 +47,7 @@ export function ConversationPicker(props: Props) {
   const { t, formatDate } = useI18n();
   const labels = useNavigationLabels();
   const ai = useAiLabels();
+  const archive = useArchiveLabels();
   const [expanded, setExpanded] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -91,21 +94,22 @@ export function ConversationPicker(props: Props) {
   const normalized = query.trim().toLowerCase();
   const local = props.threads.filter(thread => !normalized || [thread.title, thread.preview, thread.id, thread.localId, thread.threadId, thread.branch].some(value => value?.toLowerCase().includes(normalized)));
   const results = new Map(matches.map(match => [match.thread.id, match]));
-  for (const thread of local) if (!results.has(thread.id)) results.set(thread.id, { thread, snippet: thread.preview });
+  for (const thread of local) results.set(thread.id, { ...results.get(thread.id), thread, snippet: results.get(thread.id)?.snippet ?? thread.preview });
   const selected = props.threads.find(item => item.id === props.currentId) ?? (props.current?.id === props.currentId ? props.current : null);
+  const readOnly = props.readOnly || !!selected?.archived;
   const title = selected?.title || t(props.currentId ? 'ui.chat.currentConversation' : 'ui.chat.newConversation');
   const runtimeFor = (thread: CodexThreadSummary | null | undefined) => props.runtimes?.find(runtime => runtime.workspacePath === thread?.cwd);
   const currentRuntime = runtimeFor(selected);
   const deletionLocked = (thread: CodexThreadSummary) => { const runtime = runtimeFor(thread); return !!runtime && (runtime.state.phase !== 'idle' || !!runtime.state.queue.length || !!runtime.approval); };
   return <div className="conversation-picker" data-part="conversation-picker" ref={root}>
     <div className="conversation-picker-heading">
-      <button ref={toggle} className="conversation-picker-toggle" aria-label={t('ui.chat.conversations')} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}><History size={13} /><span><strong>{title}</strong>{selected && <small>{selected.branch && `${selected.branch} · `}{formatDate(selected.updatedAt, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</small>}</span>{!currentRuntime?.approval && <ConversationStatus runtime={currentRuntime} />}<ChevronDown size={12} /></button>
-      {currentRuntime?.approval && <button type="button" className="icon-button conversation-review-approval" aria-label={labels.reviewApproval} title={labels.reviewApproval} onClick={props.onReviewApproval}><ConversationStatus runtime={currentRuntime} /></button>}
-      {selected && props.rename && <button className="icon-button" title={t('ui.chat.renameConversation')} aria-label={t('ui.chat.renameConversation')} disabled={props.locked || props.loading} onClick={() => { setNewTitle(title); setRenameError(''); setRenaming(true); }}><Pencil size={12} /></button>}
-      {props.generateTitle && <button className="icon-button" title={ai.generateConversation} aria-label={ai.generateConversation} disabled={props.generatingTitle || props.loading} onClick={props.generateTitle}>{props.generatingTitle ? <LoaderCircle className="spin" size={12} /> : <Sparkles size={12} />}</button>}
+      <button ref={toggle} className="conversation-picker-toggle" aria-label={t('ui.chat.conversations')} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}><History size={13} /><span><strong>{title}</strong>{readOnly && <small className="conversation-archive-badge" data-part="conversation-archived">{archive.readOnly}</small>}{selected && <small>{selected.branch && `${selected.branch} · `}{formatDate(selected.updatedAt, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</small>}</span>{!readOnly && !currentRuntime?.approval && <ConversationStatus runtime={currentRuntime} />}<ChevronDown size={12} /></button>
+      {!readOnly && currentRuntime?.approval && <button type="button" className="icon-button conversation-review-approval" aria-label={labels.reviewApproval} title={labels.reviewApproval} onClick={props.onReviewApproval}><ConversationStatus runtime={currentRuntime} /></button>}
+      {selected && props.rename && <button className="icon-button" title={t('ui.chat.renameConversation')} aria-label={t('ui.chat.renameConversation')} disabled={readOnly || props.locked || props.loading} onClick={() => { setNewTitle(title); setRenameError(''); setRenaming(true); }}><Pencil size={12} /></button>}
+      {props.generateTitle && <button className="icon-button" title={ai.generateConversation} aria-label={ai.generateConversation} disabled={readOnly || props.generatingTitle || props.loading} onClick={props.generateTitle}>{props.generatingTitle ? <LoaderCircle className="spin" size={12} /> : <Sparkles size={12} />}</button>}
       <button className="icon-button" aria-label={t('ui.chat.newConversation')} title={t('ui.chat.newConversation')} onClick={() => { props.select(null); setExpanded(false); }} disabled={props.locked || props.loading}><Plus size={14} /></button>
     </div>
-    {renaming && selected && <form className="conversation-rename" onSubmit={event => { event.preventDefault(); if (!newTitle.trim() || renamePending) return; setRenamePending(true); void props.rename?.(selected.localId ?? selected.id, newTitle.trim()).then(() => setRenaming(false)).catch(cause => setRenameError(String(cause))).finally(() => setRenamePending(false)); }}><input aria-label={t('ui.chat.renameConversation')} autoFocus maxLength={240} value={newTitle} disabled={renamePending} onChange={event => setNewTitle(event.target.value)} /><button type="submit" className="icon-button" aria-label={t('ui.chat.saveEdit')} disabled={!newTitle.trim() || renamePending}><Check size={13} /></button><button type="button" className="icon-button" aria-label={t('ui.common.cancel')} onClick={() => setRenaming(false)}><X size={13} /></button></form>}
+    {renaming && selected && !readOnly && <form className="conversation-rename" onSubmit={event => { event.preventDefault(); if (!newTitle.trim() || renamePending) return; setRenamePending(true); void props.rename?.(selected.localId ?? selected.id, newTitle.trim()).then(() => setRenaming(false)).catch(cause => setRenameError(String(cause))).finally(() => setRenamePending(false)); }}><input aria-label={t('ui.chat.renameConversation')} autoFocus maxLength={240} value={newTitle} disabled={renamePending} onChange={event => setNewTitle(event.target.value)} /><button type="submit" className="icon-button" aria-label={t('ui.chat.saveEdit')} disabled={!newTitle.trim() || renamePending}><Check size={13} /></button><button type="button" className="icon-button" aria-label={t('ui.common.cancel')} onClick={() => setRenaming(false)}><X size={13} /></button></form>}
     {renameError && <p className="conversation-load-error" role="alert">{renameError}</p>}
     {props.loading && <div className="conversation-loading" role="status"><LoaderCircle size={12} className="spin" />{t('ui.chat.restoringConversation')}</div>}
     {props.historyError && <div className="conversation-load-error" role="alert"><span>{props.historyError}</span><button className="text-button" disabled={props.locked || props.loading} onClick={props.retry}>{t('ui.chat.retryConversation')}</button></div>}
@@ -116,7 +120,7 @@ export function ConversationPicker(props: Props) {
       {searchError && <div className="conversation-search-error" role="status">{labels.searchFailed}</div>}
       {props.listError && <div className="conversation-load-error" role="alert"><span>{props.listError}</span><button className="text-button" onClick={props.refresh} disabled={props.listLoading}>{t('ui.chat.retryConversation')}</button></div>}
       {sortConversationRows([...results.values()], row => runtimeFor(row.thread), row => row.thread.updatedAt).map(({ thread, snippet }) => <div className="conversation-option-row" key={thread.id}><button className={`conversation-option ${thread.id === props.currentId ? 'selected' : ''}`} aria-current={thread.id === props.currentId ? 'true' : undefined} disabled={props.locked || props.loading} onClick={() => { props.select(thread.id); setExpanded(false); }}>
-        <span><strong>{thread.title || t('ui.chat.untitledConversation')}</strong><small>{thread.branch && `${thread.branch} · `}{formatDate(thread.updatedAt, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</small><code>{thread.localId ?? thread.id}</code>{snippet && <p className={normalized ? 'conversation-match' : ''}>{snippet}</p>}</span><ConversationStatus runtime={runtimeFor(thread)} />{thread.id === props.currentId && <Check size={13} />}
+        <span><strong>{thread.title || t('ui.chat.untitledConversation')}</strong>{thread.archived && <small className="conversation-archive-badge" data-part="conversation-archived">{archive.archived}</small>}<small>{thread.branch && `${thread.branch} · `}{formatDate(thread.updatedAt, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</small><code>{thread.localId ?? thread.id}</code>{snippet && <p className={normalized ? 'conversation-match' : ''}>{snippet}</p>}</span>{!thread.archived && <ConversationStatus runtime={runtimeFor(thread)} />}{thread.id === props.currentId && <Check size={13} />}
       </button>{props.remove && <button className="icon-button conversation-delete" aria-label={t('ui.chat.deleteConversation')} title={t('ui.chat.deleteConversation')} disabled={props.loading || deletionLocked(thread)} onClick={() => props.remove?.(thread.localId ?? thread.id)}><Trash2 size={12} /></button>}</div>)}
       {!results.size && !props.listError && !searching && <p className="conversation-list-empty">{normalized ? labels.noConversations : t(props.listLoading ? 'ui.chat.loadingConversations' : 'ui.chat.noConversations')}</p>}
       {props.locked && <p className="conversation-list-empty">{t('ui.chat.conversationLocked')}</p>}

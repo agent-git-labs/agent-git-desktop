@@ -1,11 +1,11 @@
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { cp, lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
 import { ConversationData } from './conversation-data';
 import { isWorkingDirectoryPathSafe } from './conversation-storage';
 import type { CodexThreadHistory, CodexThreadSummary, ConversationAttachment, ConversationForkPhase, ConversationSearchResult, CreateBranchOptions, HarnessId, PullRequestHead, QueuedAgentContent, Repository, StorageMigrationInfo } from '../shared/types';
 import { ConversationWorktrees, type ConversationWorktree } from './conversation-worktrees';
-import { RepositoryService, type BranchSnapshot, type CarrySnapshot, type GitTarget } from './repository';
+import { RepositoryBranchChangedError, RepositoryService, StepHistoryChangedError, type BranchSnapshot, type CarrySnapshot, type GitTarget, type StepHeadChange } from './repository';
 import type { PreferencesStore } from './preferences';
 import { runCommand } from './process';
 import { isCommitId, isValidBranchName } from '../shared/branch-name';
@@ -46,6 +46,8 @@ interface SharedConversationState {
    * conversation or silently elevates its permission.
    */
   seedConversation?: (context: { repositoryPath: string; conversationId: string }) => Promise<void>;
+  confirmHeadChange?: (change: StepHeadChange) => Promise<boolean>;
+  archivedConversation?: (repository: Repository) => Promise<void>;
 }
 
 export class PushDivergedError extends Error {
@@ -82,6 +84,8 @@ export class WorkspaceConversations {
   get root(): string { return this.active?.repositoryPath ?? ''; }
   /** Registers the hook that seeds the persisted default permission onto new conversations. */
   onNewConversation(seed: (context: { repositoryPath: string; conversationId: string }) => Promise<void>): void { this.shared.seedConversation = seed; }
+  onHeadChange(confirm: (change: StepHeadChange) => Promise<boolean>): void { this.shared.confirmHeadChange = confirm; }
+  onHeadChangeArchived(notify: (repository: Repository) => Promise<void>): void { this.shared.archivedConversation = notify; }
   /** Retains this conversation while another view changes its selection. */
   forkCurrent(): WorkspaceConversations {
     this.record();
@@ -124,6 +128,9 @@ export class WorkspaceConversations {
     if (!this.active) throw new Error(t('system.conversationNotLoaded'));
     return this.remember(this.active);
   }
+  private assertWritable(record = this.record()): void {
+    if (this.remember(record).archived) throw new Error(t('repo.archivedReadOnly'));
+  }
   private directoryFor(record: ConversationWorktree): string {
     this.remember(record);
     return this.data.directory(record.id);
@@ -141,6 +148,7 @@ export class WorkspaceConversations {
   private nativeThread(record: ConversationWorktree, harness = record.harness ?? 'codex'): string | undefined { return record.nativeThreads?.[harness]; }
   context() { const record = this.record(); return { repositoryPath: record.repositoryPath, conversationId: record.id, workspacePath: record.worktreePath, directory: this.directoryFor(record), harness: record.harness ?? 'codex' }; }
   async chooseHarness(harness: HarnessId): Promise<Repository> {
+    this.assertWritable();
     if (!['codex', 'claude'].includes(harness)) throw new Error('Select Codex or Claude Code.');
     const record = this.record();
     if ((record.harness ?? 'codex') === harness) return this.present(await this.service.refresh());
@@ -162,6 +170,7 @@ export class WorkspaceConversations {
     return this.present(await this.service.refresh());
   }
   runOptions(): { threadId: string } | { freshThread: true } {
+    this.assertWritable();
     const record = this.record();
     const threadId = this.nativeThread(record);
     return threadId ? { threadId } : { freshThread: true };
@@ -172,13 +181,14 @@ export class WorkspaceConversations {
     const cached = this.summaryCache.get(key);
     return { ...this.summaryCache.get(key), id: record.id, localId: record.id, threadId,
       ...conversationTitle({ title: cached?.title ?? '', preview: cached?.preview ?? '', titleSource: cached?.titleSource }, [], t('harness.untitledThread'), record.title),
-      cwd: record.worktreePath, repositoryPath: record.repositoryPath, branch: record.branch, harness: record.harness ?? 'codex',
+      cwd: record.worktreePath, repositoryPath: record.repositoryPath, branch: record.branch, harness: record.harness ?? 'codex', archived: record.archived,
       createdAt: record.createdAt, updatedAt: record.updatedAt, source: threadId ? record.harness === 'claude' ? 'claude' : 'appServer' : 'local' };
   }
   private async history(record: ConversationWorktree): Promise<CodexThreadHistory> {
     record = this.remember(record);
     const saved = await this.data.history(record.id);
     let history: CodexThreadHistory = saved ?? { thread: this.summary(record), messages: [], notifications: [] };
+    if (record.archived) return { ...history, thread: { ...history.thread, ...this.summary(record) }, messages: [this.data.identity(record.id), ...history.messages.filter(message => !message.id.startsWith('conversation:'))] };
     const live = this.liveHistory?.(record.worktreePath);
     if (live) {
       history = { ...history, messages: [...new Map([...history.messages, ...live.messages].map(message => [message.id, message])).values()], notifications: [...new Map([...history.notifications, ...live.notifications].map(notification => [notification.id, notification])).values()] };
@@ -219,6 +229,7 @@ export class WorkspaceConversations {
     const root = this.record().repositoryPath;
     const record = (await this.worktrees.list(root)).find(item => item.id === id || item.threadId === id || Object.values(item.nativeThreads ?? {}).includes(id));
     if (!record) throw new Error('Conversation not found.');
+    this.assertWritable(record);
     const updated = this.remember(await this.worktrees.update(root, record.id, { title: title.trim() }));
     if (this.active?.id === updated.id) this.active = updated;
     const saved = await this.data.history(record.id);
@@ -255,7 +266,7 @@ export class WorkspaceConversations {
     const found = await this.worktrees.find(expected);
     if (!found) throw new Error(t('system.conversationChanged'));
     const record = this.remember(found);
-    if (!Object.values(record.nativeThreads ?? {}).some(Boolean) && !record.legacy && !await this.registeredDirectoryIsInCurrentRoot(record) && record.worktreePath !== join(this.data.defaultDirectory(record.id), 'worktree')) throw new Error('Open this legacy conversation once to finish its storage migration, then connect Discord using its updated workspace path.');
+    if (!record.archived && !Object.values(record.nativeThreads ?? {}).some(Boolean) && !record.legacy && !await this.registeredDirectoryIsInCurrentRoot(record) && record.worktreePath !== join(this.data.defaultDirectory(record.id), 'worktree')) throw new Error('Open this legacy conversation once to finish its storage migration, then connect Discord using its updated workspace path.');
     const saved = await this.data.history(record.id);
     const latest = await this.worktrees.find(expected);
     if (!latest || latest.repositoryPath !== record.repositoryPath || latest.directory !== record.directory) throw new Error(t('system.conversationChanged'));
@@ -275,33 +286,102 @@ export class WorkspaceConversations {
     const matches = repo.branches.filter(branch => branch.name === record.branch);
     const logicalBranchRef = record.ref ?? (matches.length === 1 ? matches[0].ref : undefined);
     return { ...repo, name: basename(record.repositoryPath), repositoryPath: record.repositoryPath,
-      logicalBranch: record.branch, ...(logicalBranchRef ? { logicalBranchRef } : {}), conversationId: this.scope(), localConversationId: record.id, conversationDirectory: this.directoryFor(record), harness: record.harness ?? 'codex',
+      logicalBranch: record.branch, ...(logicalBranchRef ? { logicalBranchRef } : {}), conversationId: this.scope(), localConversationId: record.id, conversationDirectory: this.directoryFor(record), harness: record.harness ?? 'codex', archived: repo.archived ?? record.archived,
       branches: repo.branches.filter(branch => !branch.name.startsWith('agent-git/conversation-')) };
   }
 
-  private async activate(record: ConversationWorktree, candidate?: RepositoryService, knownHistory?: CodexThreadHistory): Promise<Repository> {
+  private async activate(record: ConversationWorktree, candidate?: RepositoryService, knownHistory?: CodexThreadHistory, completeHeadRecovery?: { sourceIds: string[]; branch: string; head: string }): Promise<Repository> {
     const previous = this.active;
     try {
       if (!candidate) await this.migrationJournal.recover(record, this.data.defaultDirectory(record.id));
-      if (!candidate && !Object.values(record.nativeThreads ?? {}).some(Boolean) && !record.legacy && !await this.registeredDirectoryIsInCurrentRoot(record) && record.worktreePath !== join(this.data.defaultDirectory(record.id), 'worktree')) record = await this.migrate(record);
+      if (!candidate && !record.archived && !Object.values(record.nativeThreads ?? {}).some(Boolean) && !record.legacy && !await this.registeredDirectoryIsInCurrentRoot(record) && record.worktreePath !== join(this.data.defaultDirectory(record.id), 'worktree')) record = await this.migrate(record);
       const history = knownHistory ?? await this.history(record);
       const service = candidate ?? this.newService(record);
       const retainedLiveService = !!service.currentPath && !!this.liveHistory?.(record.worktreePath);
       if (!service.currentPath) await service.open(record.worktreePath);
       else if (!candidate && !retainedLiveService) await service.captureExternalChanges();
       const actual = await service.refresh();
-      if (actual.branch !== record.worktreeBranch) throw new Error(t('repo.headChanged'));
+      if (actual.archived && (!record.archived || record.headRecoveryPending)) return this.resumeArchivedHeadChange(service, actual, record);
+      if (!record.archived && actual.branch !== record.worktreeBranch) throw new RepositoryBranchChangedError(record.worktreeBranch, actual.branch);
       record = this.remember(record);
       const repo = retainedLiveService ? actual : await service.setConversation(record.stepScope ?? record.threadId ?? record.id, record.id);
-      const selected = await this.worktrees.select(record.repositoryPath, record.id);
+      const selected = await this.worktrees.select(record.repositoryPath, record.id, completeHeadRecovery);
       this.active = this.remember(selected); this.service = service;
       this.summaryCache.set(history.thread.id, history.thread);
       this.restoredHistory = { ...history, thread: { ...history.thread, ...this.summary(this.record()) } };
       return this.present(repo);
     } catch (error) {
       if (previous) await this.worktrees.select(previous.repositoryPath, previous.id).catch(() => {});
+      if (error instanceof StepHistoryChangedError) return this.recoverHeadChange(error);
       throw error;
     }
+  }
+
+  private async resumeArchivedHeadChange(service: RepositoryService, archived: Repository, record?: ConversationWorktree): Promise<Repository> {
+    const currentHead = (await runCommand('git', ['rev-parse', '--verify', 'HEAD'], { cwd: archived.path })).trim();
+    const branch = (await runCommand('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: archived.path })).trim();
+    const expectedBranch = record?.headRecoveryPending?.branch ?? archived.branch;
+    if (branch !== expectedBranch) throw new RepositoryBranchChangedError(expectedBranch, branch);
+    const confirmedHead = record?.headRecoveryPending?.head ?? archived.archived!.currentHead;
+    return this.recoverHeadChange(new StepHistoryChangedError({ workspacePath: archived.path, branch, previousHead: archived.archived!.previousHead, currentHead, stepCount: archived.steps.length, conversationIds: [...new Set(archived.steps.flatMap(step => step.conversationId ? [step.conversationId] : []))] }, service), currentHead === confirmedHead);
+  }
+
+  /** Preserves the obsolete conversation and continues from the checkout the user actually has. */
+  private async recoverHeadChange(error: StepHistoryChangedError, confirmed = false): Promise<Repository> {
+    const { change, service } = error;
+    if (!confirmed) {
+      if (!this.shared.confirmHeadChange) throw error;
+      if (!await this.shared.confirmHeadChange(change)) throw new Error(t('repo.archiveCancelled'));
+    }
+    const root = await this.worktrees.openRepository(change.workspacePath);
+    const records = (await this.worktrees.list(root)).filter(record => record.worktreePath === change.workspacePath);
+    const sourceRecord = records.find(record => record.id === this.active?.id) ?? records[0];
+    const histories = new Map<string, CodexThreadHistory>();
+    for (const record of records) histories.set(record.id, await this.history(record));
+    const legacyIds = records.length ? [] : [...new Set(change.conversationIds.length ? change.conversationIds : [this.preferences.getConversation(root) ?? this.preferences.getConversationDraft(root) ?? `draft:${randomUUID()}`])];
+    const legacyHistories = new Map<string, CodexThreadHistory>();
+    for (const id of legacyIds) {
+      const saved = await this.data.history(id);
+      const history = saved ?? (!id.startsWith('draft:') ? await this.threads.readThread(change.workspacePath, id) : undefined);
+      if (history) legacyHistories.set(id, history);
+    }
+    // An independent state directory observes current files without reusing or changing old Steps.
+    await mkdir(join(this.directory, 'head-recovery'), { recursive: true, mode: 0o700 });
+    const temporary = await mkdtemp(join(this.directory, 'head-recovery', 'snapshot-'));
+    try {
+      const fresh = new RepositoryService(temporary);
+      const current = await fresh.open(change.workspacePath);
+      if (current.head !== change.currentHead || current.branch !== change.branch) throw new Error(t('repo.archiveChanged'));
+      const carry = await fresh.exportCarry();
+      const archived = await service.archiveHeadChange(change);
+      if (!archived.archived) throw new Error(t('repo.archiveChanged'));
+      if (!records.length) {
+        for (const id of legacyIds) {
+          const existing = await this.worktrees.get(root, id);
+          const archivedId = existing && existing.worktreePath !== change.workspacePath ? `draft:${randomUUID()}` : id;
+          let record = await this.worktrees.adopt(root, change.workspacePath, change.branch, archivedId);
+          if (archivedId !== id) record = await this.worktrees.update(root, record.id, { stepScope: id });
+          records.push(record);
+          this.shared.services.set(record.worktreePath, service);
+          this.remember(record);
+          histories.set(record.id, legacyHistories.get(id) ?? { thread: this.summary(record), messages: [], notifications: [] });
+        }
+      }
+      const priorRecovery = records.find(record => record.headRecoveryPending)?.headRecoveryPending;
+      const recovery = priorRecovery?.head === change.currentHead && priorRecovery.branch === change.branch ? priorRecovery : { branch: change.branch, head: change.currentHead, replacementId: `draft:${randomUUID()}` };
+      for (const record of records) {
+        const frozen = this.remember(await this.worktrees.update(root, record.id, { archived: archived.archived, headRecoveryPending: recovery }));
+        const history = histories.get(record.id)!;
+        await this.data.write(record.id, 'history.json', { ...history, thread: { ...history.thread, ...this.summary(frozen) } });
+        await this.shared.archivedConversation?.({ ...archived, repositoryPath: root, localConversationId: frozen.id, conversationId: frozen.stepScope ?? frozen.threadId ?? frozen.id });
+      }
+      const replacement = await this.create(root, sourceRecord?.branch ?? change.branch, { startPoint: change.currentHead || undefined, ref: sourceRecord?.ref, harness: sourceRecord?.harness, carry: { ...carry, sourceBranch: sourceRecord?.branch ?? change.branch }, headRecovery: { ...recovery, sourceIds: records.map(record => record.id) } });
+      for (const record of records) {
+        const completed = await this.worktrees.get(root, record.id);
+        if (completed) this.remember(completed);
+      }
+      return replacement;
+    } finally { await rm(temporary, { recursive: true, force: true }); }
   }
 
   private async registeredDirectoryIsInCurrentRoot(record: ConversationWorktree): Promise<boolean> {
@@ -484,6 +564,7 @@ export class WorkspaceConversations {
    * returned `threadResumable` flag indicates that no existing provider binding is lost.
    */
   async migrateStorage(): Promise<StorageMigrationResult> {
+    this.assertWritable();
     const record = this.record();
     if (record.legacy || record.worktreePath === record.repositoryPath) throw new Error(t('system.storageMigrationShared'));
     if (Object.values(record.nativeThreads ?? {}).some(Boolean)) throw new Error(t('system.storageMigrationProviderBound'));
@@ -522,11 +603,11 @@ export class WorkspaceConversations {
     return this.activate(record, service, saved);
   }
 
-  private async create(root: string, branch: string, options: { startPoint?: string; ref?: string; carry?: CarrySnapshot; branchSnapshot?: BranchSnapshot; legacyId?: string; legacyPath?: string; harness?: HarnessId; prepareDraft?: (id: string) => Promise<void> } = {}): Promise<Repository> {
+  private async create(root: string, branch: string, options: { startPoint?: string; ref?: string; carry?: CarrySnapshot; branchSnapshot?: BranchSnapshot; legacyId?: string; legacyPath?: string; harness?: HarnessId; prepareDraft?: (id: string) => Promise<void>; headRecovery?: { sourceIds: string[]; branch: string; head: string; replacementId: string } } = {}): Promise<Repository> {
     const previous = this.active;
     let created: ConversationWorktree | undefined;
     try {
-      let record = await this.worktrees.create(root, branch, { startPoint: options.startPoint ?? options.ref, ref: options.ref, scopeId: options.legacyId, pending: true, harness: options.legacyId ? 'codex' : options.harness ?? previous?.harness ?? 'codex' });
+      let record = await this.worktrees.create(root, branch, { startPoint: options.startPoint ?? options.ref, ref: options.ref, scopeId: options.headRecovery?.replacementId ?? options.legacyId, pending: true, harness: options.legacyId ? 'codex' : options.harness ?? previous?.harness ?? 'codex' });
       created = record;
       const candidate = this.newService(record);
       await candidate.open(record.worktreePath);
@@ -541,7 +622,14 @@ export class WorkspaceConversations {
       if (options.branchSnapshot) await candidate.importBranch(options.branchSnapshot);
       if (options.carry) await candidate.importCarry(options.carry);
       if (options.prepareDraft) await options.prepareDraft(record.id);
-      const repo = await this.activate(record, candidate, history);
+      if (options.headRecovery) {
+        const source = await this.worktrees.get(root, options.headRecovery.sourceIds[0]);
+        if (!source) throw new Error(t('repo.archiveChanged'));
+        const currentHead = (await runCommand('git', ['rev-parse', '--verify', 'HEAD'], { cwd: source.worktreePath })).trim();
+        const currentBranch = (await runCommand('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: source.worktreePath })).trim();
+        if (currentHead !== options.headRecovery.head || currentBranch !== options.headRecovery.branch) throw new Error(t('repo.archiveChanged'));
+      }
+      const repo = await this.activate(record, candidate, history, options.headRecovery);
       // Adopted legacy conversations keep their existing (possibly absent) mode; only
       // genuinely new conversations receive the persisted default permission. The hook
       // owns the outcome: it applies the default, or falls back to Default with a visible
@@ -564,51 +652,64 @@ export class WorkspaceConversations {
   }
 
   async open(path: string, options: { captureCurrent?: boolean } = {}): Promise<Repository> {
-    const root = await this.worktrees.openRepository(path);
-    if (this.service.currentPath && options.captureCurrent !== false) await this.service.captureExternalChanges();
-    const source = this.newService();
-    // An explicit conversation worktree restores that window's selection, independently
-    // of whichever conversation another window selected most recently for the project.
-    const requested = await realpath(path);
-    const selected = (await this.worktrees.list(root)).find(record => record.worktreePath === requested)
-      ?? await this.worktrees.current(root);
-    if (selected) {
-      try { await source.open(root); this.legacyDrafts.set(root, await source.draftConversations(root)); }
-      catch { /* The original checkout may change independently of isolated conversations. */ }
-      return this.activate(selected);
-    }
-    const initial = await source.open(root);
-    this.legacyDrafts.set(root, await source.draftConversations(root));
-    let id = this.preferences.getConversation(root);
-    if (id === undefined) {
-      const legacy = await this.threads.threads(root).catch(() => []);
-      id = legacy[0]?.id ?? null;
-    }
-    if (id === null) id = this.preferences.getConversationDraft(root) ?? null;
-    // Old conversations share a checkout. Copy its present contents once; keep the original intact.
-    const carry = await source.exportCarry();
-    return this.create(root, initial.branch, { legacyId: id ?? undefined, legacyPath: root, carry });
+    try {
+      const root = await this.worktrees.openRepository(path);
+      if (this.service.currentPath && options.captureCurrent !== false) await this.service.captureExternalChanges();
+      const source = this.newService();
+      // An explicit conversation worktree restores that window's selection, independently
+      // of whichever conversation another window selected most recently for the project.
+      const requested = await realpath(path);
+      const selected = (await this.worktrees.list(root)).find(record => record.worktreePath === requested && (requested !== root || !record.archived))
+        ?? await this.worktrees.current(root);
+      if (selected) {
+        try {
+          const initial = await source.open(root);
+          if (initial.archived) {
+            const records = (await this.worktrees.list(root)).filter(record => record.worktreePath === root);
+            const pending = records.find(record => record.headRecoveryPending);
+            if (pending || !records.some(record => record.archived)) return this.resumeArchivedHeadChange(source, initial, pending);
+          }
+          this.legacyDrafts.set(root, await source.draftConversations(root));
+        }
+        catch (error) { if (error instanceof StepHistoryChangedError) throw error; /* The original checkout may change independently of isolated conversations. */ }
+        return this.activate(selected);
+      }
+      const initial = await source.open(root);
+      if (initial.archived) return this.resumeArchivedHeadChange(source, initial);
+      this.legacyDrafts.set(root, await source.draftConversations(root));
+      let id = this.preferences.getConversation(root);
+      if (id === undefined) {
+        const legacy = await this.threads.threads(root).catch(() => []);
+        id = legacy[0]?.id ?? null;
+      }
+      if (id === null) id = this.preferences.getConversationDraft(root) ?? null;
+      // Old conversations share a checkout. Copy its present contents once; keep the original intact.
+      const carry = await source.exportCarry();
+      return this.create(root, initial.branch, { legacyId: id ?? undefined, legacyPath: root, carry });
+    } catch (error) { if (error instanceof StepHistoryChangedError) return this.recoverHeadChange(error); throw error; }
   }
 
   async select(id: string | null, options: { captureCurrent?: boolean } = {}): Promise<Repository> {
-    const active = this.record();
-    if (options.captureCurrent !== false) await this.service.captureExternalChanges();
-    if (id === null) {
-      // A new conversation starts from the freshly fetched default branch, not from whatever branch is open.
-      const base = await this.defaultBase(active.repositoryPath);
-      // Started from a fetched origin/<branch>, the logical branch is that remote-tracking ref (like opening origin/main),
-      // so it never silently follows a stale or diverged local <branch>. Without a remote, the local branch is used.
-      if (base) return this.create(active.repositoryPath, base.remote ? `origin/${base.branch}` : base.branch, { startPoint: base.commit, ...(base.remote ? { ref: `refs/remotes/origin/${base.branch}` } : {}) });
-      return this.create(active.repositoryPath, active.branch, { ref: active.ref });
-    }
-    const record = await this.worktrees.get(active.repositoryPath, id);
-    if (record) return this.activate(record);
-    // Legacy thread ownership is checked before allocating a replacement worktree.
-    const history = id.startsWith('draft:') ? undefined : await this.threads.readThread(active.repositoryPath, id);
-    const source = this.newService();
-    const repo = await source.open(active.repositoryPath);
-    if (!history) await source.readDraftConversation(active.repositoryPath, id);
-    return this.create(active.repositoryPath, repo.branch, { legacyId: id, carry: await source.exportCarry() });
+    try {
+      const active = this.record();
+      if (options.captureCurrent !== false) await this.service.captureExternalChanges();
+      if (id === null) {
+        // A new conversation starts from the freshly fetched default branch, not from whatever branch is open.
+        const base = await this.defaultBase(active.repositoryPath);
+        // Started from a fetched origin/<branch>, the logical branch is that remote-tracking ref (like opening origin/main),
+        // so it never silently follows a stale or diverged local <branch>. Without a remote, the local branch is used.
+        if (base) return this.create(active.repositoryPath, base.remote ? `origin/${base.branch}` : base.branch, { startPoint: base.commit, ...(base.remote ? { ref: `refs/remotes/origin/${base.branch}` } : {}) });
+        return this.create(active.repositoryPath, active.branch, { ref: active.ref });
+      }
+      const record = await this.worktrees.get(active.repositoryPath, id);
+      if (record) return this.activate(record);
+      // Legacy thread ownership is checked before allocating a replacement worktree.
+      const history = id.startsWith('draft:') ? undefined : await this.threads.readThread(active.repositoryPath, id);
+      const source = this.newService();
+      const repo = await source.open(active.repositoryPath);
+      if (!history) await source.readDraftConversation(active.repositoryPath, id);
+      return this.create(active.repositoryPath, repo.branch, { legacyId: id, carry: await source.exportCarry() });
+    } catch (error) { if (error instanceof StepHistoryChangedError) return this.recoverHeadChange(error); throw error; }
   }
 
   /**
@@ -637,6 +738,7 @@ export class WorkspaceConversations {
 
   async checkoutBranch(branch: string, mode?: 'carry' | 'hide', target?: { ref: string; remote: boolean; allowLegacy?: boolean }): Promise<Repository> {
     const active = this.record();
+    if (active.archived && mode !== 'hide') this.assertWritable(active);
     if (mode !== undefined && mode !== 'carry' && mode !== 'hide') throw new Error(t('repo.invalidBranch'));
     // A remote-tracking branch opens or resumes its own isolated conversation. carry would combine the
     // current conversation's work into that remote target, so only hide is supported here.
@@ -668,7 +770,7 @@ export class WorkspaceConversations {
     const [source, target, label] = fork ? [`refs/pull/${pr.number}/head`, forkRef, `${remote}/pull/${pr.number}/head`] : [`refs/heads/${pr.headRefName}`, `refs/remotes/${tracking}`, tracking];
     // An unknown head commit or a removed worktree fails the check, which correctly rules a candidate out.
     const contains = (revision: string, cwd: string) => runCommand('git', ['merge-base', '--is-ancestor', pr.headRefOid, revision], { cwd }).then(() => true, () => false);
-    const candidates = (await this.worktrees.list(root)).filter(record => fork ? record.ref === forkRef
+    const candidates = (await this.worktrees.list(root)).filter(record => !record.archived).filter(record => fork ? record.ref === forkRef
       : !parsePullRequestRef(record.ref) && [pr.headRefName, tracking].includes(record.branch.replace(/^refs\/heads\//, '')));
     for (const record of candidates) {
       if (!await contains('HEAD', record.worktreePath)) continue;
@@ -688,6 +790,7 @@ export class WorkspaceConversations {
   }
 
   async createBranch(branch: string, options: CreateBranchOptions = { base: 'current', carry: true }, prepareDraft?: (id: string) => Promise<void>): Promise<Repository> {
+    this.assertWritable();
     const active = this.record();
     if (typeof branch !== 'string' || !isValidBranchName(branch)) throw new Error(t('repo.invalidBranch'));
     if (!options || !['current', 'main'].includes(options.base) || typeof options.carry !== 'boolean') throw new Error(t('system.branchOptionsInvalid'));
@@ -729,6 +832,7 @@ export class WorkspaceConversations {
   }
 
   async bind(threadId: string, harness = this.harness()): Promise<Repository> {
+    this.assertWritable();
     const active = this.record();
     const record = await this.worktrees.bind(active.repositoryPath, active.id, harness, threadId);
     this.active = this.remember(record);
@@ -737,6 +841,7 @@ export class WorkspaceConversations {
   }
 
   async saveHistory(messages: CodexThreadHistory['messages'], notifications: CodexThreadHistory['notifications']): Promise<void> {
+    this.assertWritable();
     let record = this.record();
     const saved = await this.data.history(record.id);
     record = this.remember(record);
@@ -772,6 +877,7 @@ export class WorkspaceConversations {
   }
 
   async forkFromStep(stepId: string, onProgress?: (phase: ConversationForkPhase) => void): Promise<Repository> {
+    this.assertWritable();
     const source = this.record(), sourceService = this.service;
     onProgress?.('history');
     const snapshot = await this.service.snapshotAt(stepId), { sourceHistory, history } = await this.historyAtStep(source, snapshot);
@@ -821,6 +927,7 @@ export class WorkspaceConversations {
   }
 
   async deleteBranch(name: string, options: { deleteRemote?: boolean } = {}): Promise<Repository> {
+    this.assertWritable();
     const active = this.record();
     const ref = `refs/heads/${name}`;
     if (active.ref === ref || (!active.ref && active.branch === name)) throw new Error(t('repo.cannotDeleteCurrent'));
@@ -839,8 +946,8 @@ export class WorkspaceConversations {
 
   private async targetFor(record: ConversationWorktree, operation: 'pull' | 'push'): Promise<GitTarget> {
     const git = async (args: string[]) => (await runCommand('git', args, { cwd: record.worktreePath })).trim();
-    const actual = await git(['symbolic-ref', '--quiet', '--short', 'HEAD']);
-    if (actual !== record.worktreeBranch) throw new Error(t('repo.headChanged'));
+    const actual = await git(['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(async () => `detached:${(await git(['rev-parse', '--verify', 'HEAD'])).slice(0, 12)}`);
+    if (actual !== record.worktreeBranch) throw new RepositoryBranchChangedError(record.worktreeBranch, actual);
     const fork = parsePullRequestRef(record.ref);
     if (fork) {
       if (operation === 'push') throw new Error(t('repo.forkPullRequestPublishUnavailable', { number: fork.number, branch: record.branch, worktreeBranch: record.worktreeBranch }));
@@ -882,10 +989,12 @@ export class WorkspaceConversations {
   }
 
   async syncBase(target: GitTarget, expectedHead: string): Promise<Repository> {
+    this.assertWritable();
     return this.present(await this.service.syncBase(target, expectedHead));
   }
 
   async gitOperation(operation: 'fetch' | 'pull' | 'push'): Promise<Repository> {
+    this.assertWritable();
     const record = this.record(), fork = parsePullRequestRef(record.ref);
     // A fork conversation may fetch its base repository, but pulling there would merge an unrelated branch.
     if (fork && operation !== 'fetch') throw new Error(t('repo.forkPullRequestPublishUnavailable', { number: fork.number, branch: record.branch, worktreeBranch: record.worktreeBranch }));
@@ -898,9 +1007,21 @@ export class WorkspaceConversations {
     }
   }
 
+  /** Reconciles an external rewrite before a Git mutation; callers must require another explicit operation afterward. */
+  async prepareGitOperation(operation: 'fetch' | 'pull' | 'push'): Promise<Repository | undefined> {
+    if (operation === 'fetch') return undefined;
+    this.assertWritable();
+    try { await this.service.assertCurrentHead(); }
+    catch (error) {
+      if (error instanceof StepHistoryChangedError) return this.recoverHeadChange(error);
+      throw error;
+    }
+    return undefined;
+  }
+
   async list(): Promise<CodexThreadSummary[]> {
     const active = this.record(), records = await this.worktrees.list(active.repositoryPath);
-    const directories = [...new Set([active.repositoryPath, ...records.filter(record => this.nativeThread(record, 'codex')).map(record => record.worktreePath)])];
+    const directories = [...new Set([active.repositoryPath, ...records.filter(record => !record.archived && this.nativeThread(record, 'codex')).map(record => record.worktreePath)])];
     const pages = await Promise.all(directories.map(cwd => this.threads.threads(cwd).catch(() => [])));
     for (const thread of pages.flat()) this.summaryCache.set(thread.id, thread);
     for (const item of records) {

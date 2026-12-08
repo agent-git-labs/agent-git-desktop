@@ -18,10 +18,11 @@ import { ClaudeHarness } from './claude-harness';
 import { PreferencesStore } from './preferences';
 import type { DraftSettings, ProjectDraftSettingsUpdate } from '../shared/draft-settings';
 import { PushDivergedError, WorkspaceConversations } from './workspace-conversations';
+import { StepHistoryChangedError } from './repository';
 import { resolveCommand, runCommand } from './process';
 import { githubStatus, listPullRequests, createPullRequest } from './github';
 import { DesktopMcpBridge } from './mcp-bridge';
-import { DesktopMcpRouter } from './desktop-mcp-router';
+import { assertArchiveMcpAccess, DesktopMcpRouter } from './desktop-mcp-router';
 import { desktopTools } from './desktop-tools';
 import { MemoryStore, type MemoryContext } from './memory-store';
 import { currentProfileInfo, inspectProfile, profileLaunchCommand } from './profile-info';
@@ -91,7 +92,7 @@ let quickAiSignal: AbortSignal | undefined;
 let quickAiProfiles: SidecarSettings | undefined;
 const aiQueue = new AiQueue();
 let aiRequestId = 0;
-type WorkspaceWatcher = { current: ConversationRuntime; watchers: FSWatcher[]; timer?: NodeJS.Timeout; external: boolean; shared: boolean };
+type WorkspaceWatcher = { current: ConversationRuntime; watchers: FSWatcher[]; timer?: NodeJS.Timeout; pending?: Promise<void>; external: boolean; shared: boolean };
 const workspaceWatchers = new Map<string, WorkspaceWatcher>();
 let quitting = false;
 let mcpBridge: DesktopMcpBridge;
@@ -115,6 +116,7 @@ const desktopHandlers = new Map<string, (...args: any[]) => unknown>();
 // These guards deliberately outlive a runtime. A migration may retire its old runtime
 // before recovery, while another runtime can still address the same conversation by ID.
 const conversationStorageGuards = new Map<string, { writes: number; migrating: boolean; deleting: boolean }>();
+const headRecoveryOwners = new Map<string, ConversationRuntime>();
 const deletionInProgress = () => [...conversationStorageGuards.values()].some(guard => guard.deleting);
 type McpCapability = { token: string; runtime?: ConversationRuntime };
 const mcpSessionTokens = new Map<string, McpCapability>();
@@ -255,6 +257,13 @@ function releaseStorageGuard(target: ConversationStorageTarget, guard: { writes:
 
 /** Allows normal metadata writes while an agent runs, but never across this target's migration. */
 async function storageOperation<T>(target: ConversationStorageTarget, work: () => Promise<T>): Promise<T> {
+  const owner = runtimeForStorageTarget(target);
+  if (owner && headRecoveryOwners.has(owner.conversations.repository.currentPath)) throw new Error(t('system.workspaceBusy'));
+  runtimeForStorageTarget(target)?.conversations.repository.assertWritable();
+  const record = await desktopConversations.worktrees.get(target.repositoryPath, target.conversationId);
+  owner?.conversations.repository.assertWritable();
+  if (owner && headRecoveryOwners.has(owner.conversations.repository.currentPath)) throw new Error(t('system.workspaceBusy'));
+  if (record?.archived) throw new Error(t('repo.archivedReadOnly'));
   const key = storageKey(target), guard = conversationStorageGuards.get(key) ?? { writes: 0, migrating: false, deleting: false };
   if (guard.migrating || guard.deleting || runtimeForStorageTarget(target)?.harnessSwitching) throw new Error(t('system.workspaceBusy'));
   ++guard.writes; conversationStorageGuards.set(key, guard);
@@ -307,15 +316,35 @@ function temporaryAi<T>(work: (signal: AbortSignal) => Promise<T>, id?: string):
   });
 }
 
-const navigationHandlers = new Set(['repo:open', 'repo:clone', 'repo:demo', 'conversation:select', 'conversation:start-signing-assistant', 'conversation:start-branch-cleanup', 'conversation:resolve-pull-request', 'conversation:fork', 'conversation:delete', 'conversation:migrate-storage', 'conversation:recover-storage-migration', 'git:create-branch', 'git:create-branch-from-draft', 'git:checkout', 'git:delete-branch']);
+const navigationHandlers = new Set(['repo:open', 'repo:clone', 'repo:demo', 'conversation:select', 'conversation:recover', 'conversation:start-signing-assistant', 'conversation:start-branch-cleanup', 'conversation:resolve-pull-request', 'conversation:fork', 'conversation:delete', 'conversation:migrate-storage', 'conversation:recover-storage-migration', 'git:create-branch', 'git:create-branch-from-draft', 'git:checkout', 'git:delete-branch']);
+const archiveMutationHandlers = new Set(['ai:generate', 'ai:explain', 'file:save', 'file:save-live', 'step:create', 'step:rename', 'step:undo', 'step:commit', 'git:create-branch', 'git:create-branch-from-draft', 'git:delete-branch', 'git:operation', 'github:create-pr', 'conversation:set-harness', 'conversation:attachment', 'conversation:fork', 'conversation:migrate-storage', 'conversation:recover-storage-migration', 'agent:start', 'agent:queue', 'agent:steer', 'agent:save-queued-edit', 'agent:comments', 'bridge:import', 'signing:set']);
 const closeHandshakeHandlers = new Set(['window:cache-read', 'window:cache-update', 'file:save-live', 'view:report', 'view:complete', 'agent:save-queued-edit']);
+function navigateWorkspace<T>(work: () => T | Promise<T>): Promise<T> {
+  // Archive confirmation holds its idle runtime until the serialized navigation finishes,
+  // including cancellation and failures before the archive becomes durable.
+  return runtimes.navigate(async () => {
+    try { return await work(); }
+    finally {
+      for (const target of headRecoveryOwners.values()) {
+        target.setBusy(false);
+        queueMicrotask(() => runtimes.within(target, drainOperations));
+      }
+      headRecoveryOwners.clear();
+      scheduleExternalChanges();
+    }
+  });
+}
 async function invokeDesktop(name: string, ...args: any[]): Promise<any> {
   if ((quitRequested || quitting) && !closeHandshakeHandlers.has(name)) throw new Error('The desktop is closing.');
   const owner = windowScope.getStore();
   if (owner && (!windows.has(owner.window.id) || owner.window.isDestroyed())) throw new Error('The desktop window is closed.');
   const handler = desktopHandlers.get(name);
   if (!handler) throw new Error(`Unknown desktop operation: ${name}`);
-  if (navigationHandlers.has(name)) return runtimes.navigate(() => handler(...args));
+  if (archiveMutationHandlers.has(name) || name === 'git:checkout' && args[1] === 'carry') {
+    if (headRecoveryOwners.has(repositoryFor().currentPath)) throw new Error(t('system.workspaceBusy'));
+    repositoryFor().assertWritable();
+  }
+  if (navigationHandlers.has(name)) return navigateWorkspace(() => handler(...args));
   const result = await handler(...args);
   if (result && typeof result === 'object' && 'path' in result && 'steps' in result) {
     const repository = workspace().present(result as Repository);
@@ -352,19 +381,23 @@ function closeWatcher(path: string) {
 function scheduleExternalChanges() {
   for (const entry of workspaceWatchers.values()) {
     const { current } = entry;
+    if (current.conversations.repository.archived) { closeWatcher(current.conversations.repository.currentPath); continue; }
     if (!(entry.external || entry.shared) || entry.timer || quitting || current.active || !runtimes.contains(current)) continue;
     entry.timer = setTimeout(() => {
       entry.timer = undefined;
       if (quitting || current.active || !runtimes.contains(current)) return;
       const capture = entry.external;
       entry.external = false; entry.shared = false;
-      void runtimes.within(current, () => (capture ? mutate(() => current.conversations.repository.captureExternalChanges()) : current.conversations.repository.refresh())
+      const pending = runtimes.within(current, () => (capture ? mutate(() => current.conversations.repository.captureExternalChanges()) : current.conversations.repository.refresh())
         .then(repository => emit({ type: 'repository', repository }))
         .catch(error => emit({ type: 'activity', text: t('system.externalChangesFailed', { error: String(error) }) })));
+      entry.pending = pending;
+      void pending.finally(() => { if (entry.pending === pending) entry.pending = undefined; });
     }, 350);
   }
 }
 function installWatcher(path: string, current: ConversationRuntime) {
+  if (current.conversations.repository.archived) { closeWatcher(path); return; }
   if (workspaceWatchers.has(path)) return;
   const entry: WorkspaceWatcher = { current, watchers: [], external: false, shared: false };
   workspaceWatchers.set(path, entry);
@@ -398,8 +431,14 @@ function installWatcher(path: string, current: ConversationRuntime) {
 async function activateWorkspace(repo: Repository): Promise<Repository> {
   const destination = currentWindow();
   const current = runtimes.select();
+  for (const target of runtimes.values()) {
+    if (!target.conversations.repository.archived) continue;
+    closeWatcher(target.conversations.repository.currentPath);
+    const archived = target.conversations.repository.readSnapshot().repository;
+    if (archived) target.emit({ type: 'repository', repository: target.conversations.present(archived) });
+  }
   await runtimes.within(current, async () => {
-    installWatcher(repo.path, current);
+    if (repo.archived) closeWatcher(repo.path); else installWatcher(repo.path, current);
     const history = current.active ? await current.conversations.current() : desktopWorkspace().activatedHistory();
     if (!current.active) {
       current.liveMessages = structuredClone(history.messages);
@@ -458,7 +497,7 @@ async function openProject(path: string): Promise<ProjectOpenResult> {
     const destination = await createWindow(undefined, root);
     return { windowId: destination.window.id };
   }
-  const repository = await runtimes.navigate(() => { assertOpen(); return openRepository(root); });
+  const repository = await navigateWorkspace(() => { assertOpen(); return openRepository(root); });
   return { windowId: source.window.id, repository };
 }
 async function cloneRepository<T>(url: string, open: (path: string) => Promise<T>): Promise<T | null> {
@@ -542,6 +581,7 @@ async function mcpAttachments(ids?: string[]) {
 async function executeMcp(name: string, args: Record<string, any>, options: { noSaveNavigation?: boolean } = {}): Promise<any> {
   const { windowId: _windowId, ...operationArgs } = args;
   args = operationArgs;
+  assertArchiveMcpAccess(repositoryFor().archived, name, args);
   const snapshot = async () => workspace().present(await repositoryFor().refresh());
   const ownSteps = async (ids?: string[]) => {
     const repo = await snapshot(), steps = repo.steps.filter(step => step.conversationId === workspace().scope());
@@ -611,6 +651,7 @@ async function executeMcp(name: string, args: Record<string, any>, options: { no
     case 'conversation_runtimes': return invokeDesktop('conversation:runtimes');
     case 'conversation_new': return invokeDesktop('conversation:select', null);
     case 'conversation_select': return invokeDesktop('conversation:select', args.id);
+    case 'conversation_recover': return invokeDesktop('conversation:recover', args.id ?? workspace().context().conversationId);
     case 'conversation_read': return invokeDesktop('conversation:current');
     case 'conversation_search': return invokeDesktop('conversation:search', args.query);
     case 'conversation_rename': return invokeDesktop('conversation:rename', args.id, args.title);
@@ -797,11 +838,12 @@ async function executeMcp(name: string, args: Record<string, any>, options: { no
       }
       const directory = args.scope === 'conversation' ? join(workspace().context().directory, 'memory') : '';
       if (directory && !conversationMemories.has(directory)) conversationMemories.set(directory, new MemoryStore(directory));
-      const store = directory ? conversationMemories.get(directory)! : memory;
+      let store = directory ? conversationMemories.get(directory)! : memory;
       if (directory) {
         const marker = join(directory, '.migrated');
         const migrated = await access(marker).then(() => true, () => false);
-        if (!migrated) {
+        if (!migrated && repositoryFor().archived) store = memory;
+        else if (!migrated) {
           const entries = await memory.list('conversation', memoryContext);
           for (const entry of entries) if (!await store.read('conversation', entry.key, memoryContext)) await store.write('conversation', entry.key, entry.content, memoryContext);
           await mkdir(directory, { recursive: true, mode: 0o700 }); await writeFile(marker, '', { mode: 0o600 });
@@ -1120,16 +1162,37 @@ function registerIpc() {
     }
   }));
   // MCP: git_operation
-  handle('git:operation', op => mutate(async () => {
-    try { return await workspace().gitOperation(op); }
-    catch (error) {
-      // Failed operations may still update or prune remote-tracking refs.
-      const refreshed = await repositoryFor().refresh().catch(() => undefined);
-      if (refreshed) emit({ type: 'repository', repository: refreshed });
-      if (error instanceof PushDivergedError) emit({ type: 'push-diverged', workspacePath: assertRepo(), ...error.target });
+  handle('git:operation', async (op: 'fetch' | 'pull' | 'push') => {
+    if (!['fetch', 'pull', 'push'].includes(op)) throw new Error(t('repo.unsupportedOperation'));
+    const caller = runtime(), owner = caller.conversations;
+    const recover = async (): Promise<void> => {
+      if (caller !== runtimes.selected) throw new Error(t('repo.archiveGitBackground'));
+      await navigateWorkspace(async () => {
+        if (caller !== runtimes.selected || desktopWorkspace().context().workspacePath !== owner.context().workspacePath) throw new Error(t('system.conversationChanged'));
+        const repository = await desktopWorkspace().prepareGitOperation(op);
+        if (!repository) throw new Error(t('repo.archiveChanged'));
+        await activateWorkspace(repository);
+      });
+      // Recovery changes the selected conversation; it never repeats the requested remote operation.
+      throw new Error(t('repo.archiveGitRetry', { operation: op === 'push' ? 'Push' : 'Pull' }));
+    };
+    if (op !== 'fetch') {
+      assertIdle();
+      try { await owner.repository.assertCurrentHead(); }
+      catch (error) { if (error instanceof StepHistoryChangedError) return recover(); throw error; }
+    }
+    try {
+      // Capture the caller before navigation or Git I/O so background MCP cannot mutate another window's selection.
+      return await runtimes.within(caller, () => mutate(() => owner.gitOperation(op)));
+    } catch (error) {
+      // mutate has released busy before a late HEAD race opens the confirmation dialog.
+      if (error instanceof StepHistoryChangedError) return recover();
+      const refreshed = await owner.repository.refresh().catch(() => undefined);
+      if (refreshed) caller.emit({ type: 'repository', repository: owner.present(refreshed) });
+      if (error instanceof PushDivergedError) caller.emit({ type: 'push-diverged', workspacePath: owner.repository.currentPath, ...error.target });
       throw error;
     }
-  }));
+  });
   // MCP: github_hosts
   handle('github:accounts', async () => {
     // Account management remains available when the current branch has no valid publish target.
@@ -1160,6 +1223,7 @@ function registerIpc() {
   // MCP: github_cli
   handle('github:execute', async (input: GitHubCommandInput) => {
     const readOnly = validateGitHubCommand(input).readOnly;
+    if (!readOnly) repositoryFor().assertWritable();
     const context = repositoryFor().currentPath ? await githubWorkspace() : undefined;
     const result = await (readOnly ? github.command(context?.workspacePath, input, context?.remote) : mutate(() => github.command(context?.workspacePath, input, context?.remote)));
     if (result.output.length > 12000 && context) {
@@ -1335,6 +1399,18 @@ function registerIpc() {
     const history = runtimes.selected!.active ? await runtimes.selected!.conversations.current() : desktopWorkspace().activatedHistory();
     return { outcome: 'recovered' as const, history, threadResumable: !workspace().context().conversationId.startsWith('draft:') };
   }));
+  // MCP: conversation_recover
+  handle('conversation:recover', async (id: string) => {
+    assertRepo();
+    const target = await desktopWorkspace().worktrees.get(desktopWorkspace().root, id);
+    await workspaceWatchers.get(repositoryFor().currentPath)?.pending;
+    if (target) await workspaceWatchers.get(target.worktreePath)?.pending;
+    assertIdle();
+    if (target && runtimes.get(target.worktreePath)?.active) throw new Error(t('system.workspaceBusy'));
+    const repo = await desktopWorkspace().select(id);
+    await activateWorkspace(repo);
+    return desktopWorkspace().activatedHistory();
+  });
   // MCP: conversation_new, conversation_select
   handle('conversation:select', async (id: string | null) => {
     assertRepo();
@@ -1675,7 +1751,7 @@ function registerIpc() {
     return state;
   });
   // MCP: commit_signing_read
-  handle('signing:get', (workspacePath: string) => signingOperation(workspacePath, repository => repository.getCommitSigning()));
+  handle('signing:get', (workspacePath: string) => { assertWorkspace(workspacePath); return repositoryFor().getCommitSigning(); });
   // Signing settings affect the next commit only; they neither pause nor alter an active agent turn.
   // MCP: commit_signing_write
   handle('signing:set', (settings, workspacePath: string) => signingOperation(workspacePath, repository => repository.setCommitSigning(settings)));
@@ -1797,6 +1873,7 @@ if (ownsInstance) app.whenReady().then(async () => {
     if (quitRequested || quitting) throw new DiscordInboundDeferred('The desktop is closing. Discord delivery will retry when it reopens.');
     const target = runtimes.get(binding.context.workspacePath);
     if (!target || !runtimes.contains(target)) throw new DiscordInboundDeferred('Open the connected conversation in Agent Git to receive its pending Discord messages.');
+    if (target.conversations.repository.archived) throw new DiscordInboundDeferred(t('repo.archivedReadOnly'));
     const context = target.conversations.context();
     if (context.conversationId !== binding.context.conversationId || context.repositoryPath !== binding.context.repositoryPath) throw new DiscordInboundDeferred('Open the conversation bound to this Discord channel to receive its pending messages.');
     const state = target.agentSession.state;
@@ -1826,6 +1903,7 @@ if (ownsInstance) app.whenReady().then(async () => {
     if (quitRequested || quitting) throw new AutoSyncRefusal('The desktop is closing. Auto sync will retry when it reopens.');
     const target = runtimes.get(workspacePath);
     if (!target) throw new AutoSyncRefusal('Open the bound conversation to receive auto-synced messages; they are waiting in the inbox.');
+    if (target.conversations.repository.archived) throw new AutoSyncRefusal(t('repo.archivedReadOnly'));
     const ctx = target.conversations.context();
     if (ctx.conversationId !== conversationId) throw new AutoSyncRefusal('Open the bound conversation to receive auto-synced messages; they are waiting in the inbox.');
     // Safety: never auto-deliver under Full permission (approve-for-me)
@@ -1846,6 +1924,40 @@ if (ownsInstance) app.whenReady().then(async () => {
   desktopConversations = new WorkspaceConversations(app.getPath('userData'), catalogThreads, preferences, conversationRoot, workspacePath => {
     const current = runtimes.get(workspacePath);
     return current?.active ? { messages: current.liveMessages, notifications: current.liveNotifications } : undefined;
+  });
+  desktopConversations.onHeadChange(async change => {
+    const owner = nativeWindow();
+    const confirmedTarget = runtimes.get(change.workspacePath);
+    // A filesystem scan may have started during the asynchronous HEAD check. Let that
+    // observation finish before reserving the runtime for the confirmation dialog.
+    await workspaceWatchers.get(change.workspacePath)?.pending;
+    const unavailable = () => {
+      const target = runtimes.get(change.workspacePath);
+      const context = target?.conversations.context();
+      const guard = context && conversationStorageGuards.get(storageKey(context));
+      if (target) updateRuntimeView(target);
+      const reserved = target && headRecoveryOwners.get(change.workspacePath) === target;
+      const active = target && (target.harnessSwitching || target.busy && !reserved || target.liveMcpOperations > 0 || target.agentSession.state.phase !== 'idle');
+      return quitting || quitRequested || !owner || owner.isDestroyed() || target !== confirmedTarget || !!active || !!target?.agentSession.state.queue.length || !!target?.view.dirty || aiQueue.hasOwner(change.workspacePath) || !!guard?.writes || !!guard?.migrating || !!guard?.deleting;
+    };
+    if (unavailable()) throw new Error(t('system.workspaceBusy'));
+    // Reserve before showing the dialog so scans and new mutations cannot invalidate
+    // a user's confirmation. navigateWorkspace releases this on cancel and failure too.
+    if (confirmedTarget) { headRecoveryOwners.set(change.workspacePath, confirmedTarget); confirmedTarget.setBusy(true); }
+    const answer = await dialog.showMessageBox(owner!, {
+      type: 'warning', title: t('repo.archiveTitle'), message: t('repo.archiveMessage'),
+      detail: `${t('repo.archiveDetail', { count: change.stepCount })}\n\n${change.workspacePath}`,
+      buttons: [t('ui.common.cancel'), t('repo.archiveConfirm')], defaultId: 0, cancelId: 0, noLink: true,
+    });
+    if (answer.response !== 1) return false;
+    if (unavailable()) throw new Error(t('system.workspaceBusy'));
+    return true;
+  });
+  desktopConversations.onHeadChangeArchived(async repository => {
+    closeWatcher(repository.path);
+    const target = runtimes.get(repository.path);
+    if (target) target.emit({ type: 'repository', repository: target.conversations.present(repository) });
+    broadcast({ type: 'conversations-changed', repositoryPath: repository.repositoryPath ?? target?.conversations.root ?? repository.path });
   });
   approvalPolicy = new ApprovalPolicyStore(app.getPath('userData')); await approvalPolicy.load();
   bridges.startScheduler(autoSyncDeliver);

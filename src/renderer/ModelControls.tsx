@@ -11,6 +11,7 @@ interface Props {
   model?: string;
   effort?: string;
   loading: boolean;
+  disabled?: boolean;
   modelFallback?: string;
   effortFallback?: string;
   effortModel?: string;
@@ -177,7 +178,7 @@ function ModelPicker({ kind, label, value, fallback, choices, disabled, open, se
   </>;
 }
 
-export function ModelControls({ models, model, effort, loading, selectModel, selectEffort, modelFallback, effortFallback, effortModel }: Props) {
+export function ModelControls({ models, model, effort, loading, selectModel, selectEffort, modelFallback, effortFallback, effortModel, disabled = false }: Props) {
   const { t } = useI18n();
   const [open, setOpen] = useState<'model' | 'effort' | null>(null);
   const chosen = models.find(item => item.model === (effortModel ?? model));
@@ -185,7 +186,7 @@ export function ModelControls({ models, model, effort, loading, selectModel, sel
   const modelOpen = useCallback((value: boolean) => setOpen(current => value ? 'model' : current === 'model' ? null : current), []);
   const effortOpen = useCallback((value: boolean) => setOpen(current => value ? 'effort' : current === 'effort' ? null : current), []);
   return <div className="composer-model-controls" data-part="model-controls">
-    <ModelPicker kind="model" label={t('ui.chat.model')} value={model} fallback={loading ? t('ui.chat.modelsLoading') : modelFallback ?? t('ui.chat.modelDefault')} choices={models.map(item => ({ value: item.model, label: item.displayName, description: item.description }))} disabled={loading || !models.length} open={open === 'model'} setOpen={modelOpen} select={selectModel} />
-    <ModelPicker kind="effort" label={t('ui.chat.effort')} value={effort} fallback={effortFallback ?? t('ui.chat.effortDefault')} choices={efforts.map(item => ({ value: item.reasoningEffort, label: effortLabels[item.reasoningEffort] ? t(effortLabels[item.reasoningEffort]) : item.reasoningEffort.replace(/[_-]+/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase()), description: item.description }))} disabled={loading || !efforts.length} open={open === 'effort'} setOpen={effortOpen} select={selectEffort} />
+    <ModelPicker kind="model" label={t('ui.chat.model')} value={model} fallback={loading ? t('ui.chat.modelsLoading') : modelFallback ?? t('ui.chat.modelDefault')} choices={models.map(item => ({ value: item.model, label: item.displayName, description: item.description }))} disabled={disabled || loading || !models.length} open={open === 'model'} setOpen={modelOpen} select={selectModel} />
+    <ModelPicker kind="effort" label={t('ui.chat.effort')} value={effort} fallback={effortFallback ?? t('ui.chat.effortDefault')} choices={efforts.map(item => ({ value: item.reasoningEffort, label: effortLabels[item.reasoningEffort] ? t(effortLabels[item.reasoningEffort]) : item.reasoningEffort.replace(/[_-]+/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase()), description: item.description }))} disabled={disabled || loading || !efforts.length} open={open === 'effort'} setOpen={effortOpen} select={selectEffort} />
   </div>;
 }

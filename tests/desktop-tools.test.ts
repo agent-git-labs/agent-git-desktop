@@ -2,6 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { desktopTools, validateToolArguments } from '../src/main/desktop-tools';
 
+test('archive recovery is discoverable and cannot bypass desktop confirmation', () => {
+  const tool = desktopTools.find(item => item.name === 'conversation_recover')!;
+  assert.deepEqual(tool.annotations, { readOnlyHint: false, destructiveHint: true, openWorldHint: false });
+  assert.match(tool.description, /human confirmation/);
+  assert.deepEqual(validateToolArguments('conversation_recover', {}), {});
+  assert.deepEqual(validateToolArguments('conversation_recover', { id: 'conversation-1', workspacePath: '/worktree' }), { id: 'conversation-1', workspacePath: '/worktree' });
+  for (const key of ['confirm', 'force', 'archive']) assert.throws(() => validateToolArguments('conversation_recover', { [key]: true }), /Unknown argument/);
+});
+
 test('MCP accepts branch naming and scoped prompts, including explicit inheritance', () => {
   const input = { workspacePath: '/work/repository', kind: 'branch-name', utterance: 'Improve navigation' };
   assert.deepEqual(validateToolArguments('ai_generate', input), input);
@@ -23,7 +32,7 @@ test('the public tool catalog accepts complete desktop workflow arguments', () =
     desktop_state: {}, desktop_info: {}, desktop_windows: {}, desktop_window_new: {}, desktop_capture: {}, conversation_attach: { path: '/tmp/reference.png' }, repository_list: {}, repository_open: { path: '/work/repository' },
     repository_open_project: { path: '/work/another-project' }, repository_navigate: { direction: 'previous' }, repository_clone: { url: 'https://github.com/example/repository.git', destination: '/work/clone' },
     repository_refresh: { workspacePath: '/work/repository' }, branch_list: {}, branch_create: { name: 'feature/mcp' }, branch_switch: { name: 'main', mode: 'carry' },
-    conversation_list: {}, conversation_new: {}, conversation_select: { id: 'conversation-1' }, conversation_read: {},
+    conversation_list: {}, conversation_new: {}, conversation_select: { id: 'conversation-1' }, conversation_recover: { id: 'conversation-1' }, conversation_read: {},
     conversation_fork: { stepId: 'step-1' }, conversation_delete: { id: 'conversation-1', removeWorktree: false },
     step_list: {}, step_select: { stepIds: ['step-1'], path: 'src/app.ts' }, step_navigate: { direction: 'last' }, step_create: { title: 'Record edits' },
     step_summary_set: { stepId: 'step-1', summary: 'Explain the desktop API' }, diff_read: { stepIds: [], path: 'src/app.ts' },

@@ -1,6 +1,6 @@
 {
   "name": "agent-git-desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "A local Git workspace for human and agent collaboration.",
   "type": "module",
@@ -38,6 +38,7 @@
     "smoke:conversations": "node scripts/smoke-conversations.mjs",
     "smoke:worktrees": "node scripts/smoke-worktrees.mjs",
     "smoke:steps": "node scripts/smoke-steps.mjs",
+    "smoke:head-archive": "node scripts/smoke-head-archive.mjs",
     "smoke:i18n": "node scripts/smoke-i18n.mjs",
     "smoke:channel": "node scripts/smoke-channel.mjs",
     "smoke:discord": "node scripts/smoke-discord-conversations.mjs",
