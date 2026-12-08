@@ -2,6 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { desktopTools, validateToolArguments } from '../src/main/desktop-tools';
 
+test('MCP accepts branch naming and scoped prompts, including explicit inheritance', () => {
+  const input = { workspacePath: '/work/repository', kind: 'branch-name', utterance: 'Improve navigation' };
+  assert.deepEqual(validateToolArguments('ai_generate', input), input);
+  const update = { draftSettings: { branchPrompt: 'Use a feature prefix.' }, projectDraftSettings: { commitPrompt: null, branchPrompt: 'Use the ticket number.' } };
+  assert.deepEqual(validateToolArguments('settings_write', update), update);
+  for (const value of [false, 42, [], {}]) assert.throws(() => validateToolArguments('settings_write', { projectDraftSettings: { branchPrompt: value } }), /branchPrompt/);
+  assert.throws(() => validateToolArguments('settings_write', { draftSettings: { branchPrompt: null } }), /branchPrompt/);
+});
+
 test('the public tool catalog accepts complete desktop workflow arguments', () => {
   const examples: Record<string, Record<string, unknown>> = {
     ai_generate: { workspacePath: '/work/repository', kind: 'step-summary', stepIds: ['step-1'] }, ai_cancel: {},

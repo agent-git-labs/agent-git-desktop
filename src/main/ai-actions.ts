@@ -11,6 +11,7 @@ import { runCommand } from './process';
 import { parseCommitMessageEnvelope } from '../shared/commit-message';
 import { isDesktopPrompt, titleMessages } from './conversation-titles';
 import type { DraftSettings } from '../shared/draft-settings';
+import { isValidBranchName } from '../shared/branch-name';
 
 export interface AiActionContext { workspacePath: string; conversationId: string; directory: string; scopeId: string; harness: HarnessId }
 export interface AiActionRunInput {
@@ -34,9 +35,11 @@ export interface AiActionsDependencies {
 }
 interface Capture { context: AiActionContext; repository: RepositoryService; signal?: AbortSignal }
 function validateAiDraftRequest(value: unknown): asserts value is AiDraftRequest {
-  if (!object(value) || Object.keys(value).some(key => !['kind', 'workspacePath', 'stepIds', 'base'].includes(key)) || !['step-summary', 'commit-message', 'pr-description', 'conversation-title'].includes(String(value.kind))) throw new Error('Unknown AI writing action.');
+  if (!object(value) || Object.keys(value).some(key => !['kind', 'workspacePath', 'stepIds', 'base', 'utterance'].includes(key)) || !['step-summary', 'commit-message', 'pr-description', 'conversation-title', 'branch-name'].includes(String(value.kind))) throw new Error('Unknown AI writing action.');
   if (value.stepIds !== undefined && !['step-summary', 'commit-message'].includes(String(value.kind))) throw new Error('Step selection is not supported for this AI action.');
   if (value.base !== undefined && value.kind !== 'pr-description') throw new Error('A base branch is only supported for pull request drafts.');
+  if (value.utterance !== undefined && value.kind !== 'branch-name') throw new Error('A user request is only supported for branch naming.');
+  if (value.kind === 'branch-name') checkedText(value.utterance, 'user request', 12_000);
 }
 interface ExplanationSource { fingerprint: string; data: Record<string, unknown> }
 interface StoredThread extends ExplanationThread { source: ExplanationSource }
@@ -100,6 +103,15 @@ function commitMessageText(value: string): string {
   const message = checkedText(envelope[keys[0]], 'commit message', 12_000);
   if (parseCommitMessageEnvelope(message)) throw new Error('The AI returned nested JSON instead of a commit message. Generate the message again.');
   return message;
+}
+function availableBranchName(name: string, existing: string[]): string {
+  if (!isValidBranchName(name) || /^(main|master|head)$/i.test(name) || Buffer.byteLength(name) > 200) throw new Error('The AI returned an invalid branch name. Choose another name or generate it again.');
+  // A ref cannot also be the directory containing another ref. Flatten only when a parent is occupied.
+  const stem = existing.some(branch => name.startsWith(`${branch}/`)) ? name.replaceAll('/', '-') : name;
+  const conflicts = (candidate: string) => existing.some(branch => branch === candidate || branch.startsWith(`${candidate}/`) || candidate.startsWith(`${branch}/`));
+  let candidate = stem, suffix = 2;
+  while (conflicts(candidate)) candidate = `${stem}-${suffix++}`;
+  return candidate;
 }
 function validateTarget(value: unknown): ExplanationTarget {
   if (!object(value) || Object.keys(value).some(key => !['path', 'stepIds', 'mode', 'side', 'startLine', 'endLine'].includes(key)) || typeof value.path !== 'string' || !value.path || isAbsolute(value.path) || value.path.includes('\\') || /[\0\r\n]/.test(value.path) || value.path.split('/').some(part => !part || part === '.' || part === '..' || part.toLowerCase() === '.git')) throw new Error('Select a file inside the current repository.');
@@ -227,6 +239,19 @@ export class AiActions {
         const result = await this.deps.run({ action: input.kind, cwd: capture.context.workspacePath, locale, prompt, schema });
         this.assertCurrent(capture); return result;
       };
+      if (input.kind === 'branch-name') {
+        const branchNames = async () => (await this.git(capture, ['for-each-ref', '--format=%(refname)', 'refs/heads/', 'refs/remotes/']))
+          .split('\n').filter(Boolean).flatMap(ref => {
+            if (ref.startsWith('refs/heads/')) return [ref.slice('refs/heads/'.length)];
+            const name = ref.replace(/^refs\/remotes\/[^/]+\//, '');
+            return name === 'HEAD' ? [] : [name];
+          });
+        const existingBranches = await branchNames();
+        const result = checkedResult(await run(`Generate a concise, valid Git branch name for the unsent user request. Return exactly one JSON object with the key "branchName". Do not create or switch branches, continue the request, or use main, master, HEAD, or an existing branch name.\nUser-configured naming instructions (retain the required JSON format and branch-name constraints):\n${this.deps.draftSettings().branchPrompt}`, { utterance: input.utterance, existingBranches }, schemaFor({ branchName: { type: 'string', minLength: 1, maxLength: 160 } })), { branchName: { max: 160, singleLine: true } });
+        // Re-read refs after generation so names created while the model ran receive a distinct suffix.
+        result.branchName = availableBranchName(result.branchName, await branchNames());
+        this.assertCurrent(capture); return result;
+      }
       if (input.kind === 'step-summary' || input.kind === 'commit-message') {
         const selected = await this.steps(capture, input.stepIds, input.kind === 'commit-message');
         if (input.kind === 'step-summary' && selected.length !== 1) throw new Error('Select one Step to generate its title and summary.');

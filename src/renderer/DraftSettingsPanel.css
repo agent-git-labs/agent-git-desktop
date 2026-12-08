@@ -6,3 +6,4 @@
 .draft-settings [role="status"], .draft-settings [role="alert"] { min-height: 16px; margin: 4px 0 14px; }
 .draft-settings [role="alert"] { color: var(--color-danger); }
 .draft-settings [role="alert"] button { margin-left: 8px; }
+.draft-settings-scope { display: inline-flex; margin-bottom: 10px; }

@@ -1185,6 +1185,45 @@ test('creating a branch retains Steps even when edits return the working tree to
   assert.equal(diff.before, 'first\n'); assert.equal(diff.after, 'temporary edit\n');
 });
 
+test('creating a branch from an unsent draft copies images and preserves snippets without sending a message', async t => {
+  const { root, workspace } = await fixture(t);
+  const source = await workspace.open(root), sourceId = workspace.context().conversationId;
+  const image = await workspace.data.attachment(sourceId, { name: 'screen.png', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' });
+  const snippets: CodeSnippet[] = [{ id: 'snippet', path: 'first.txt', text: 'first', side: 'file', startLine: 1, startColumn: 1, endLine: 1, endColumn: 6, stepIds: [] }];
+  await workspace.repository.saveFile('first.txt', 'pending source work\n', 'first\n');
+  const input = { prompt: '  Improve the attached screen.\n', attachments: [{ ...image, dataUrl: undefined }], snippets };
+  const result = await workspace.createBranchFromDraft('feat/screen', input);
+  const targetId = workspace.context().conversationId;
+  assert.notEqual(targetId, sourceId);
+  assert.equal(result.repository.logicalBranch, 'feat/screen');
+  assert.equal(result.repository.head, await git(root, 'rev-parse', 'main'));
+  assert.equal(result.repository.steps.length, 0);
+  assert.equal(result.draft.prompt, input.prompt);
+  assert.deepEqual(result.draft.snippets, snippets);
+  const copied = result.draft.attachments![0];
+  assert.notEqual(copied.path, image.path); assert.notEqual(copied.id, image.id);
+  assert.equal(copied.name, image.name);
+  assert.deepEqual(await readFile(copied.path), await readFile(image.path));
+  await workspace.data.prompt(targetId, { ...result.draft, harness: 'codex' });
+  assert.equal((await workspace.current()).messages.filter(message => message.role === 'user').length, 0);
+  assert.equal(await readFile(join(source.path, 'first.txt'), 'utf8'), 'pending source work\n');
+});
+
+test('invalid draft attachments and failed copies cannot activate a new branch conversation', async t => {
+  const { root, workspace } = await fixture(t);
+  await workspace.open(root);
+  const source = workspace.context();
+  const foreign = await workspace.data.attachment('draft:other', { name: 'other.png', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' });
+  await assert.rejects(workspace.createBranchFromDraft('feat/foreign', { prompt: 'Keep this draft', attachments: [foreign] }), /unavailable in this conversation/);
+  await assert.rejects(git(root, 'rev-parse', '--verify', 'refs/heads/feat/foreign'));
+  assert.deepEqual(workspace.context(), source);
+  const image = await workspace.data.attachment(source.conversationId, { name: 'screen.png', dataUrl: foreign.dataUrl! });
+  workspace.data.attachment = async () => { throw new Error('Image copy failed'); };
+  await assert.rejects(workspace.createBranchFromDraft('feat/copy-failure', { prompt: 'Keep this draft', attachments: [image] }), /Image copy failed/);
+  assert.deepEqual(workspace.context(), source);
+  assert.equal(await readFile(image.path, 'base64'), 'iVBORw0KGgo=');
+});
+
 for (const base of ['current', 'main'] as const) for (const carry of [true, false]) {
   test(`creating a branch from ${base} with carry=${carry} selects the correct commit and preserves the source`, async t => {
     const { root, data, preferences, threads, workspace } = await fixture(t);

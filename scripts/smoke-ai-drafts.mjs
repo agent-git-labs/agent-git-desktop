@@ -50,7 +50,7 @@ try {
     let draftSettings = JSON.parse(localStorage.getItem('draft-settings-fixture') ?? 'null') ?? defaultDraftSettings;
     window.aiDraftTest = {
       failDraftSave: false, draftWrites: [], delayDraftResponse: false, releaseDraftResponse: null,
-      externalDrafts: next => { draftSettings = next; localStorage.setItem('draft-settings-fixture', JSON.stringify(next)); emit({ type: 'settings-changed', drafts: next }); },
+      externalDrafts: next => { draftSettings = { ...draftSettings, ...next }; localStorage.setItem('draft-settings-fixture', JSON.stringify(draftSettings)); emit({ type: 'settings-changed', drafts: draftSettings }); },
       calls, pending, repository, thread, view: null, defer: false, automatic: {}, emit, generateError: '', publishError: '', deferPublish: false,
       release: result => { const operation = pending.shift(); if (!operation) throw new Error('No deferred AI draft.'); operation.resolve(apply(operation.input, result)); },
       reject: message => { const operation = pending.shift(); if (!operation) throw new Error('No deferred AI draft.'); operation.reject(new Error(message)); },
@@ -314,7 +314,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#draft-commitPrompt').value === 'Latest external commit prompt.');
   assert.equal(await prPrompt.inputValue(), 'Latest external PR prompt.');
   await page.evaluate(() => window.aiDraftTest.emit({ type: 'settings-changed', language: { preference: 'zh-CN', resolved: 'zh-CN' } }));
-  await writing.getByRole('heading', { name: 'Commit 与 PR 生成提示词', exact: true }).waitFor();
+  await writing.getByRole('heading', { name: 'Sidecar 生成提示词', exact: true }).waitFor();
   await writing.scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'artifacts/draft-writing-settings.png' });
   assert.deepEqual(errors, []); assert.deepEqual(externalRequests, []);

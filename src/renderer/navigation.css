@@ -28,6 +28,9 @@
   .navigation-search:focus-within { border-color: var(--color-accent); }
   .navigation-search input:focus-visible { outline: none; }
   .navigation-empty { margin: 0; padding: 13px 9px; color: var(--color-tertiary); font-size: 10px; }
+  .branch-search-empty { display: flex; align-items: center; gap: 8px; }
+  .branch-search-empty > span { flex: 1; }
+  .branch-search-empty .icon-button { flex: 0 0 24px; width: 24px; height: 24px; }
   .branch-popover > button[aria-current='true'] { background: var(--color-selected); }
   .conversation-search-status { display: flex; align-items: center; gap: 6px; padding: 5px 8px; color: var(--color-tertiary); font-size: 9px; }
   .conversation-search-error { padding: 6px 8px; font-size: 9px; line-height: 1.6; color: var(--color-danger); }

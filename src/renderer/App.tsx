@@ -62,6 +62,8 @@ const basename = (path: string) => path.split('/').pop() || path;
 const unique = <T,>(array: T[]) => [...new Set(array)];
 interface ComposerDraft { prompt: string; attachments: ConversationAttachment[]; snippets: CodeSnippet[] }
 interface QueuedMessageEdit { id: string; workspacePath: string; draft: ComposerDraft }
+interface BranchStart { workspacePath: string; conversationId: string; draft: ComposerDraft; selection: Pick<AgentRequest, 'harness' | 'model' | 'effort'> }
+interface BranchSend { workspacePath: string; conversationId: string; draft: ComposerDraft; input: AgentRequest }
 
 export default function App() {
   const sidecarLabels = useSidecarLabels();
@@ -153,7 +155,7 @@ export default function App() {
   const [expandedCommits, setExpandedCommits] = useState<string[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [deletingConversation, setDeletingConversation] = useState<string | null>(null);
-  const [modal, setModal] = useState<'settings' | 'commit' | 'branch' | 'switch' | 'clone' | 'pr' | 'rebase' | 'sync-base' | 'delete-conversation' | 'delete-branch' | 'migrate-storage' | 'github' | 'bridges' | null>(null);
+  const [modal, setModal] = useState<'settings' | 'commit' | 'branch' | 'start-branch' | 'switch' | 'clone' | 'pr' | 'rebase' | 'sync-base' | 'delete-conversation' | 'delete-branch' | 'migrate-storage' | 'github' | 'bridges' | null>(null);
   const [storageInfo, setStorageInfo] = useState<StorageMigrationInfo | null>(null);
   const [migratePending, setMigratePending] = useState(false);
   const [rebaseTarget, setRebaseTarget] = useState<{ workspacePath: string; remote: string; branch: string } | null>(null);
@@ -169,6 +171,13 @@ export default function App() {
   const [branchCreating, setBranchCreating] = useState(false);
   const [branchError, setBranchError] = useState('');
   const branchCreationPending = useRef(false);
+  const [branchStart, setBranchStart] = useState<BranchStart | null>(null);
+  const branchStartRef = useRef<BranchStart | null>(null);
+  const [branchNaming, setBranchNaming] = useState(false);
+  const branchNamePending = useRef(false);
+  const branchNameRequest = useRef(0);
+  const [branchSend, setBranchSend] = useState<BranchSend | null>(null);
+  const branchSendRef = useRef<BranchSend | null>(null);
   const [branchTarget, setBranchTarget] = useState<Branch | null>(null);
   const [branchDelete, setBranchDelete] = useState<Branch | null>(null);
   const [deleteRemote, setDeleteRemote] = useState(false);
@@ -219,6 +228,9 @@ export default function App() {
   const repositoryRoot = repo?.repositoryPath ?? repo?.path;
   const currentBranch = repo?.logicalBranch ?? repo?.branch;
   const currentBranchRef = repo?.logicalBranchRef;
+  const onMainBranch = currentBranchRef
+    ? currentBranchRef === 'refs/heads/main' || /^refs\/remotes\/[^/]+\/main$/.test(currentBranchRef)
+    : currentBranch === 'main' || repo?.branches.some(branch => branch.remote && branch.name === currentBranch && /^[^/]+\/main$/.test(branch.name)) === true;
   const isCurrentBranch = (branch: Branch) =>
     (!!branch.ref && !!currentBranchRef && branch.ref === currentBranchRef) ||
     (!currentBranchRef && !branch.remote && branch.name === currentBranch);
@@ -234,10 +246,10 @@ export default function App() {
   const canChooseHarness = conversations.ready;
   const dirty = content !== savedContent;
   const idleWorkspaceBusy = agentState.phase === 'idle' && runtimeBusy;
-  const locked = !windowCacheReady || running || idleWorkspaceBusy || !!busy || !!pendingFork || agentPending || conversations.loading || !!queuedEdit;
+  const locked = !windowCacheReady || running || idleWorkspaceBusy || !!busy || !!pendingFork || agentPending || conversations.loading || !!queuedEdit || !!branchSend;
   const workspaceLocked = locked || !!agentState.queue.length;
-  const projectOpeningLocked = !windowCacheReady || !!busy || !!pendingFork || conversationSelecting;
-  const conversationLocked = !windowCacheReady || !!busy || !!pendingFork || agentPending || conversations.loading || conversationSelecting || !!queuedEdit;
+  const projectOpeningLocked = !windowCacheReady || !!busy || !!pendingFork || conversationSelecting || !!branchSend;
+  const conversationLocked = !windowCacheReady || !!busy || !!pendingFork || agentPending || conversations.loading || conversationSelecting || !!queuedEdit || !!branchSend;
   const migrationLocked = conversationLocked || running || !!agentState.queue.length || !!approval;
   const conversationSteps = conversations.ready ? repo?.steps.filter(step => step.conversationId === conversations.scopeId) ?? [] : [];
   liveConversationScope.current = conversations.scopeId;
@@ -324,6 +336,10 @@ export default function App() {
     const root = next.repositoryPath ?? next.path;
     const rootChanged = activeRepositoryRoot.current !== root;
     if (rootChanged || activeEditorWorktree.current !== next.path) {
+      if (branchSendRef.current && next.path !== branchSendRef.current.workspacePath) { branchSendRef.current = null; setBranchSend(null); }
+      if (branchStartRef.current && !branchCreationPending.current) {
+        stopBranchName(); branchStartRef.current = null; setBranchStart(null); setModal(null);
+      }
       if (queuedEditRef.current) { queuedEditRef.current = null; setQueuedEdit(null); setPrompt(''); }
       // Context navigation may originate from an MCP conversation_fork event.
       // Do not retain a failure banner from the previous worktree.
@@ -1083,13 +1099,17 @@ export default function App() {
       if (edit?.id === id) finishQueuedEdit(edit);
     });
   }
-  async function sendPrompt(action: PromptAction = running ? 'queue' : 'start') {
-    if (flushInProgress.current || attachmentUploadPending.current) return;
+  async function sendPrompt(action: PromptAction = running ? 'queue' : 'start', allowMain = false) {
+    if (flushInProgress.current || attachmentUploadPending.current || branchStartRef.current || branchCreationPending.current || branchNamePending.current || branchSendRef.current) return;
     if (queuedEditRef.current) { await saveQueuedEdit(); return; }
     const text = prompt.trim(); if ((!text && !attachments.length && !snippets.length) || !repo || busy || forkRequest.current || inputSaving || !inputReady || !conversations.ready || conversations.loading || agentActionPending.current || conversationSelectionPending.current || (action !== 'steer' && models.loading)) return;
     const workspacePath = repo.path;
     if (!await saveEditor() || workspacePath !== activeEditorWorktree.current) return;
     if ((action === 'start' && running) || (action === 'steer' && !agentState.canSteer)) return;
+    if (action === 'start' && onMainBranch && !allowMain) {
+      const source: BranchStart = { workspacePath, conversationId: liveLocalConversationId.current, draft: structuredClone({ prompt, attachments, snippets }), selection: { harness, model: models.model, effort: models.effort } };
+      branchStartRef.current = source; setBranchStart(source); setBranchError(''); setModal('start-branch'); return;
+    }
     const input = { prompt: text, harness, model: models.model, effort: models.effort, attachments, ...(snippets.length ? { snippets } : {}) };
     if (action === 'start' && !pendingPull) {
       // Usually answered from the check made while typing. A stale or missing result (text pasted and sent at
@@ -1109,9 +1129,20 @@ export default function App() {
     }
     await startPrompt(action, workspacePath, input, text, attachments, snippets);
   }
-  async function startPrompt(action: PromptAction, workspacePath: string, input: AgentRequest, text: string, attachments: ConversationAttachment[], snippets: CodeSnippet[]) {
+  useEffect(() => {
+    const pending = branchSendRef.current;
+    if (!pending || pending !== branchSend || branchCreating || busy || windowFlushing || !conversations.ready || conversations.loading) return;
+    if (pending.workspacePath !== activeEditorWorktree.current || pending.conversationId !== liveLocalConversationId.current) {
+      branchSendRef.current = null; setBranchSend(null); return;
+    }
+    // Consume before dispatch so rerenders and duplicate activation events cannot send twice.
+    branchSendRef.current = null; setBranchSend(null);
+    void startPrompt('start', pending.workspacePath, pending.input, pending.draft.prompt.trim(), pending.draft.attachments, pending.draft.snippets, pending.conversationId);
+  }, [branchSend, branchCreating, busy, windowFlushing, conversations.ready, conversations.loading, repo?.path, repo?.localConversationId]);
+  async function startPrompt(action: PromptAction, workspacePath: string, input: AgentRequest, text: string, attachments: ConversationAttachment[], snippets: CodeSnippet[], expectedConversationId?: string) {
+    if (flushInProgress.current || workspacePath !== activeEditorWorktree.current || (expectedConversationId !== undefined && expectedConversationId !== liveLocalConversationId.current)) return;
     if (action === 'start') runtimes.receive({ type: 'activity', workspacePath, text: t('ui.chat.connecting', { agent: actorLabel(harness) }) });
-    if (await agentAction(() => action === 'queue' ? api.queueAgent(input) : action === 'steer' ? api.steerAgent(text, undefined, workspacePath, { ...(attachments.length ? { attachments } : {}), ...(snippets.length ? { snippets } : {}) }) : api.startAgent(input)) && workspacePath === activeEditorWorktree.current) {
+    if (await agentAction(() => action === 'queue' ? api.queueAgent(input) : action === 'steer' ? api.steerAgent(text, undefined, workspacePath, { ...(attachments.length ? { attachments } : {}), ...(snippets.length ? { snippets } : {}) }) : api.startAgent(input, workspacePath, expectedConversationId)) && workspacePath === activeEditorWorktree.current) {
       setPrompt(current => current.trim() === text ? '' : current);
       setAttachments(items => items.filter(item => !attachments.some(sent => sent.id === item.id)));
       setSnippets(items => items.filter(item => !snippets.includes(item)));
@@ -1128,16 +1159,82 @@ export default function App() {
   async function requestBranchSwitch(branch: Branch) {
     if (workspaceLocked || isCurrentBranch(branch) || !await saveEditor()) return;
     setBranchesOpen(false);
-    if (branch.remote) { void perform('ui.branch.hide', () => api.checkoutBranch(branch.name, 'hide', branch.ref), acceptRepository); return; }
+    if (branch.remote) { void perform('ui.branch.hide', () => api.checkoutBranch(branch.name, 'hide', branch.ref, repo?.path), acceptRepository); return; }
     if (pendingSteps.length || repo?.files.length) { setBranchTarget(branch); setModal('switch'); return; }
-    void perform('ui.branch.checkout', () => api.checkoutBranch(branch.name, undefined, branch.ref), acceptRepository);
+    void perform('ui.branch.checkout', () => api.checkoutBranch(branch.name, undefined, branch.ref, repo?.path), acceptRepository);
   }
-  function requestBranchCreation() {
+  function branchStartCurrent(source: BranchStart) {
+    return branchStartRef.current === source && source.workspacePath === activeEditorWorktree.current && source.conversationId === liveLocalConversationId.current;
+  }
+  function stopBranchName() {
+    ++branchNameRequest.current;
+    if (branchNamePending.current) void api.ai.cancel().catch(() => {});
+    branchNamePending.current = false; setBranchNaming(false);
+  }
+  function closeBranchDialog() {
+    if (branchCreationPending.current) return;
+    stopBranchName(); branchStartRef.current = null; setBranchStart(null); setModal(null);
+  }
+  async function continueOnMain() {
+    const source = branchStartRef.current;
+    if (!source || !branchStartCurrent(source)) return;
+    branchStartRef.current = null; setBranchStart(null); setModal(null);
+    await sendPrompt('start', true);
+  }
+  async function createDraftBranch(source: BranchStart, name: string) {
+    if (flushInProgress.current || branchCreationPending.current || !branchStartCurrent(source) || !isValidBranchName(name)) return;
+    branchCreationPending.current = true; setBranchCreating(true); setBranchError('');
+    conversationSelectionPending.current = true; setConversationSelecting(true);
+    try {
+      if (!await saveEditor()) { setBranchError(t('ui.branch.saveFailed')); return; }
+      if (!branchStartCurrent(source) || liveEditor.current.running) { setBranchError(t('system.conversationChanged')); return; }
+      await perform('ui.branch.create', () => api.createBranchFromDraft(name, source.draft, source.workspacePath), result => {
+        // Main may publish the activation event before this IPC result arrives.
+        if (branchStartRef.current !== source || ![source.workspacePath, result.repository.path].includes(activeEditorWorktree.current)) return;
+        acceptRepository(result.repository);
+        const draft = { prompt: result.draft.prompt, attachments: result.draft.attachments ?? [], snippets: result.draft.snippets ?? [] };
+        restoreComposerDraft(draft);
+        const pending: BranchSend = { workspacePath: result.repository.path, conversationId: result.repository.localConversationId ?? result.repository.conversationId ?? '', draft, input: { ...source.selection, ...draft } };
+        branchSendRef.current = pending; setBranchSend(pending);
+        branchStartRef.current = null; setBranchStart(null); setModal(null); setBranchName('');
+      }, setBranchError);
+    } finally {
+      branchCreationPending.current = false; setBranchCreating(false);
+      conversationSelectionPending.current = false; setConversationSelecting(false);
+    }
+  }
+  async function generateBranchName(source: BranchStart, createAfter = false) {
+    if (!branchStartCurrent(source) || branchNamePending.current || branchCreationPending.current || !source.draft.prompt.trim()) return;
+    const request = ++branchNameRequest.current;
+    branchNamePending.current = true; setBranchNaming(true); setBranchError('');
+    try {
+      const result = await api.ai.generate({ kind: 'branch-name', workspacePath: source.workspacePath, utterance: source.draft.prompt.slice(0, 12_000) });
+      if (request !== branchNameRequest.current || !branchStartCurrent(source)) return;
+      if (!result.branchName || !isValidBranchName(result.branchName)) throw new Error(t('repo.invalidBranch'));
+      setBranchName(result.branchName);
+      if (createAfter) await createDraftBranch(source, result.branchName);
+    } catch (cause) {
+      if (request === branchNameRequest.current && branchStartCurrent(source)) setBranchError(uiErrorMessage(cause));
+    } finally {
+      if (request === branchNameRequest.current) { branchNamePending.current = false; setBranchNaming(false); }
+    }
+  }
+  function confirmBranchStart() {
+    const source = branchStartRef.current;
+    if (!source || !branchStartCurrent(source) || workspaceLocked) return;
+    setBranchWorkspace(source.workspacePath); setBranchName(''); setBranchBase('main'); setBranchCarry('leave'); setBranchError(''); setModal('branch');
+    if (autoSettings.current['branch-name'] !== false) void generateBranchName(source, true);
+  }
+  function requestBranchCreation(initialName = '') {
     if (workspaceLocked || !repo) return;
-    setBranchesOpen(false); setBranchName(''); setBranchBase(mainBranchAvailable ? 'main' : 'current'); setBranchCarry('leave'); setBranchError('');
+    setBranchesOpen(false); branchStartRef.current = null; setBranchStart(null); setBranchName(initialName); setBranchBase(mainBranchAvailable ? 'main' : 'current'); setBranchCarry('leave'); setBranchError('');
     setBranchWorkspace(repo.path); setModal('branch');
   }
   async function createBranch() {
+    if (branchStartRef.current) {
+      if (!workspaceLocked && !branchNamePending.current) await createDraftBranch(branchStartRef.current, branchName.trim());
+      return;
+    }
     if (workspaceLocked || branchCreationPending.current || !isValidBranchName(branchName.trim()) || !branchBase || !branchCarry || (branchBase === 'main' && !mainBranchAvailable)) return;
     branchCreationPending.current = true; setBranchCreating(true); setBranchError('');
     try {
@@ -1152,7 +1249,7 @@ export default function App() {
   }
   function switchBranch(mode: 'carry' | 'hide') {
     if (!branchTarget || workspaceLocked) return;
-    void perform(mode === 'carry' ? 'ui.branch.carry' : 'ui.branch.hide', () => api.checkoutBranch(branchTarget.name, mode, branchTarget.ref), next => { acceptRepository(next); setModal(null); setBranchTarget(null); });
+    void perform(mode === 'carry' ? 'ui.branch.carry' : 'ui.branch.hide', () => api.checkoutBranch(branchTarget.name, mode, branchTarget.ref, repo?.path), next => { acceptRepository(next); setModal(null); setBranchTarget(null); });
   }
   function requestBranchDeletion(branch: Branch) {
     if (workspaceLocked || branch.remote || branch.current || isCurrentBranch(branch)) return;
@@ -1290,12 +1387,12 @@ export default function App() {
       {repo && <div className="branch-control" ref={branchControl}>
         <button className="branch-button" onClick={() => { setBranchesOpen(opened => !opened); setBranchSearch(''); }} disabled={workspaceLocked}><GitBranch size={14} /><span className="branch-name">{currentBranch || t('ui.repo.detached')}</span><ChevronDown size={11} /></button>
         {branchesOpen && <div className="branch-popover">
-          <div className="popover-heading">{t('ui.branch.local')}<span className="branch-heading-actions"><HelpIconButton part="branch-cleanup" label={t('ui.branch.cleanup')} help={t('ui.branch.cleanupHelp')} disabled={branchCleanupDisabled} onClick={() => void startBranchCleanup()}><Sparkles size={14} /></HelpIconButton><IconButton title={t('ui.branch.new')} onClick={requestBranchCreation}><Plus size={14} /></IconButton></span></div>
+          <div className="popover-heading">{t('ui.branch.local')}<span className="branch-heading-actions"><HelpIconButton part="branch-cleanup" label={t('ui.branch.cleanup')} help={t('ui.branch.cleanupHelp')} disabled={branchCleanupDisabled} onClick={() => void startBranchCleanup()}><Sparkles size={14} /></HelpIconButton><IconButton title={t('ui.branch.new')} onClick={() => requestBranchCreation()}><Plus size={14} /></IconButton></span></div>
           <label className="navigation-search"><Search size={12} /><input autoFocus aria-label={navigation.branchSearch} placeholder={navigation.branchPlaceholder} value={branchSearch} onChange={event => setBranchSearch(event.target.value)} /></label>
           {repo.branches.filter(branch => !branch.remote && branch.name.toLowerCase().includes(branchSearch.trim().toLowerCase())).map(branch => <div key={branch.ref} className="branch-row"><button className="branch-row-switch" aria-current={isCurrentBranch(branch) ? 'true' : undefined} onClick={() => requestBranchSwitch(branch)}><GitBranch size={13} /><span>{branch.name}</span><span className="branch-remote-mark" title={branch.upstream ? t('ui.branch.tracks', { remote: branch.upstream }) : t('ui.branch.localOnly')}>{branch.upstream ? <Cloud size={12} /> : <CloudOff size={12} className="dim" />}</span>{isCurrentBranch(branch) && <Check size={13} />}</button>{!isCurrentBranch(branch) && <IconButton className="branch-row-delete" title={t('ui.branch.delete')} disabled={workspaceLocked} onClick={() => requestBranchDeletion(branch)}><Trash2 size={13} /></IconButton>}</div>)}
           {repo.branches.some(branch => branch.remote && branch.name.toLowerCase().includes(branchSearch.trim().toLowerCase())) && <div className="popover-heading">{t('ui.branch.remote')}</div>}
           {repo.branches.filter(branch => branch.remote && branch.name.toLowerCase().includes(branchSearch.trim().toLowerCase())).map(branch => <div key={branch.ref} className="branch-row"><button className="branch-row-switch" aria-current={isCurrentBranch(branch) ? 'true' : undefined} onClick={() => requestBranchSwitch(branch)}><Cloud size={13} /><span>{branch.name}</span><small>{t('ui.branch.remoteHideOnly')}</small>{isCurrentBranch(branch) && <Check size={13} />}</button></div>)}
-          {!repo.branches.some(branch => branch.name.toLowerCase().includes(branchSearch.trim().toLowerCase())) && <p className="navigation-empty">{navigation.noBranches}</p>}
+          {!repo.branches.some(branch => branch.name.toLowerCase().includes(branchSearch.trim().toLowerCase())) && <div className="navigation-empty branch-search-empty"><span>{navigation.noBranches}</span><IconButton title={t('ui.branch.new')} disabled={workspaceLocked} onClick={() => requestBranchCreation(branchSearch.trim())}><Plus size={13} /></IconButton></div>}
         </div>}
       </div>}
       {repo && <BranchPullRequest api={api.github} source={pullRequests} branch={currentBranch ?? ''} />}
@@ -1448,7 +1545,7 @@ export default function App() {
         </div>
         <div className="sheet-footer settings-general-footer"><span className="subtle">{t('ui.settings.savedAutomatically')}</span><button className="button" onClick={() => setModal(null)}>{t('ui.settings.done')}</button></div>
       </> : settingsTab === 'sidecar' ? <>
-        <div id="settings-sidecar" role="tabpanel" aria-labelledby="settings-sidecar-tab"><SidecarSettingsPanel currentHarness={harness} /><DraftSettingsPanel /></div>
+        <div id="settings-sidecar" role="tabpanel" aria-labelledby="settings-sidecar-tab"><SidecarSettingsPanel currentHarness={harness} /><DraftSettingsPanel repositoryPath={repositoryRoot} /></div>
         <div className="sheet-footer settings-general-footer"><span className="subtle">{sidecarLabels.saved}</span><button className="button" onClick={() => setModal(null)}>{t('ui.settings.done')}</button></div>
       </> : settingsTab === 'appearance' ? <>
         <div id="settings-appearance" className="appearance-content" role="tabpanel" aria-labelledby="settings-appearance-tab" data-part="settings-appearance"><label className="field-label">{t('ui.appearance.label')}</label><div className="appearance-modes">{([{ mode: 'system', label: t('ui.appearance.system'), icon: Monitor }, { mode: 'light', label: t('ui.appearance.light'), icon: Sun }, { mode: 'dark', label: t('ui.appearance.dark'), icon: Moon }] as const).map(({ mode, label, icon: Icon }) => <button key={mode} className={themeDraft.mode === mode ? 'appearance-option active' : 'appearance-option'} onClick={() => setThemeDraft({ ...themeDraft, mode })}><Icon size={22} /><span>{label}</span>{themeDraft.mode === mode && <Check size={13} className="appearance-check" />}</button>)}</div><div className="css-heading"><div><label htmlFor="custom-css" className="field-label">{t('ui.appearance.css')}</label><p>{t('ui.appearance.cssHelp')}</p></div><button className="button compact" onClick={() => void changeTheme(() => api.loadCustomCss(), 'ui.appearance.loadCss')}><FolderOpen size={13} />{t('ui.appearance.loadCssFile')}</button></div><textarea id="custom-css" className="css-editor" spellCheck={false} value={themeDraft.customCss} placeholder={exampleCss} onChange={event => setThemeDraft({ ...themeDraft, customCss: event.target.value, customCssPath: undefined })} />{themeDraft.customCssPath && <p className="subtle css-path">{themeDraft.customCssPath}</p>}<div className="css-reference"><code>--color-accent</code><code>--font-size-code</code><code>--sidebar-width</code><code>[data-part="chat"]</code><code>[data-part="step-card"]</code></div></div>
@@ -1466,10 +1563,14 @@ export default function App() {
     {modal === 'sync-base' && baseSync && <Sheet title={t('ui.git.syncBaseTitle', { branch: baseSync.status.branch })} subtitle={`${baseSync.status.remote}/${baseSync.status.branch}`} onClose={() => { setModal(null); setBaseSync(null); }}><div className="sheet-body"><p className="form-note">{t('ui.git.syncBaseHelp', { count: baseSync.status.behind, remote: baseSync.status.remote, branch: baseSync.status.branch })}</p></div><div className="sheet-footer"><span /><div><button className="button" disabled={agentPending} onClick={() => void continueAfterBaseCheck(false)}>{t('ui.git.syncBaseSkip')}</button><button className="button primary" disabled={agentPending || locked} onClick={() => void continueAfterBaseCheck(true)}>{t('ui.git.syncBaseAction')}</button></div></div></Sheet>}
     {modal === 'rebase' && rebaseTarget && <Sheet title={t('ui.git.rebaseTitle')} subtitle={`${rebaseTarget.remote}/${rebaseTarget.branch}`} onClose={() => setModal(null)}><div className="sheet-body"><p className="form-note">{t('ui.git.rebaseHelp', rebaseTarget)}</p></div><div className="sheet-footer"><span /><div><button className="button" onClick={() => setModal(null)}>{t('ui.common.cancel')}</button><button className="button primary" disabled={locked || dirty || pendingSteps.length > 0 || !!repo?.files.length || !conversations.ready || models.loading} onClick={() => void rebaseWithAgent()}>{t('ui.git.rebaseAction')}</button></div></div></Sheet>}
     {modal === 'clone' && <Sheet title={t('ui.repo.add')} subtitle={t('ui.repo.addHelp')} onClose={() => setModal(null)}><div className="sheet-body repository-add-options"><button className="repository-add-option" onClick={() => { setModal(null); void open(); }}><FolderOpen size={17} /><span><strong>{t('ui.repo.openLocal')}</strong><small>{t('ui.repo.openLocalHelp')}</small></span></button><div className="repository-clone-option"><label className="field-label" htmlFor="clone-url">{t('ui.repo.clone')}</label><div><input id="clone-url" className="form-input" autoFocus value={cloneUrl} placeholder={t('ui.repo.clonePlaceholder')} onChange={event => setCloneUrl(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void cloneRepository(); }} /><button className="button primary" disabled={!cloneUrl.trim() || !!busy} onClick={() => void cloneRepository()}>{t('ui.repo.clone')}</button></div><small>{t('ui.repo.cloneHelp')}</small></div></div></Sheet>}
-    {modal === 'branch' && <Sheet title={t('ui.branch.new')} subtitle={t('ui.branch.createHelp')} onClose={() => { if (!branchCreating) setModal(null); }}>
+    {modal === 'start-branch' && branchStart && <Sheet title={navigation.mainBranchTitle} subtitle={currentBranch} onClose={closeBranchDialog}>
+      <div className="sheet-body"><p className="form-note">{navigation.mainBranchHelp}</p></div>
+      <div className="sheet-footer"><button className="button" onClick={closeBranchDialog}>{t('ui.common.cancel')}</button><div><button className="button" disabled={workspaceLocked} onClick={() => void continueOnMain()}>{navigation.continueOnMain}</button><button className="button primary" disabled={workspaceLocked} onClick={confirmBranchStart}><GitBranch size={14} />{t('ui.branch.create')}</button></div></div>
+    </Sheet>}
+    {modal === 'branch' && <Sheet title={t('ui.branch.new')} subtitle={branchStart ? navigation.branchStartHelp : t('ui.branch.createHelp')} onClose={closeBranchDialog}>
       <div className="sheet-body branch-create-body">
-        <div><label className="field-label" htmlFor="branch-name">{t('ui.branch.name')}</label><input id="branch-name" className="form-input" autoFocus disabled={branchCreating} placeholder={t('ui.branch.placeholder')} value={branchName} aria-invalid={!!branchName.trim() && !isValidBranchName(branchName.trim())} aria-describedby="branch-name-help" onChange={event => setBranchName(event.target.value)} /><p id="branch-name-help" className="subtle">{t(!!branchName.trim() && !isValidBranchName(branchName.trim()) ? 'repo.invalidBranch' : 'ui.branch.nameHelp')}</p></div>
-        <div><label className="field-label" htmlFor="branch-base">{t('ui.branch.base')}</label><select id="branch-base" className="form-input" value={branchBase} disabled={branchCreating} aria-describedby="branch-base-help" onChange={event => setBranchBase(event.target.value as typeof branchBase)}>
+        <div className="field-with-ai"><label className="field-label" htmlFor="branch-name">{t('ui.branch.name')}</label>{branchStart && <div className="field-ai-action"><AiDraftButton label={navigation.generateBranchName} help={navigation.generateBranchNameHelp} generating={branchNaming} disabled={branchCreating || !!aiDraft || !branchStart.draft.prompt.trim()} onGenerate={() => void generateBranchName(branchStart)} onStop={stopBranchName} /></div>}<input id="branch-name" className="form-input" autoFocus disabled={branchCreating || branchNaming} placeholder={t('ui.branch.placeholder')} value={branchName} aria-invalid={!!branchName.trim() && !isValidBranchName(branchName.trim())} aria-describedby="branch-name-help" onChange={event => setBranchName(event.target.value)} /><p id="branch-name-help" className="subtle">{t(!!branchName.trim() && !isValidBranchName(branchName.trim()) ? 'repo.invalidBranch' : 'ui.branch.nameHelp')}</p></div>
+        {!branchStart && <><div><label className="field-label" htmlFor="branch-base">{t('ui.branch.base')}</label><select id="branch-base" className="form-input" value={branchBase} disabled={branchCreating} aria-describedby="branch-base-help" onChange={event => setBranchBase(event.target.value as typeof branchBase)}>
           <option value="" disabled>{t('ui.branch.chooseBase')}</option>
           <option value="current">{t('ui.branch.fromCurrent', { branch: currentBranch ?? '' })}</option>
           <option value="main" disabled={!mainBranchAvailable}>{t('ui.branch.fromMain')}</option>
@@ -1477,10 +1578,10 @@ export default function App() {
         <div><label className="field-label" htmlFor="branch-carry">{t('ui.branch.changes')}</label><select id="branch-carry" className="form-input" value={branchCarry} disabled={branchCreating} aria-describedby="branch-carry-help" onChange={event => setBranchCarry(event.target.value as typeof branchCarry)}>
           <option value="" disabled>{t('ui.branch.chooseCarry')}</option>
           <option value="carry">{t('ui.branch.carry')}</option><option value="leave">{t('ui.branch.leave')}</option>
-        </select><p id="branch-carry-help" className="subtle">{t(branchCarry === 'leave' ? 'ui.branch.leaveHelp' : branchBase === 'main' ? 'ui.branch.carryMainHelp' : 'ui.branch.carryCurrentHelp')}</p></div>
+        </select><p id="branch-carry-help" className="subtle">{t(branchCarry === 'leave' ? 'ui.branch.leaveHelp' : branchBase === 'main' ? 'ui.branch.carryMainHelp' : 'ui.branch.carryCurrentHelp')}</p></div></>}
         {branchError && <p className="branch-create-error" role="alert">{branchError}</p>}
       </div>
-      <div className="sheet-footer"><span /><div><button className="button" disabled={branchCreating} onClick={() => setModal(null)}>{t('ui.common.cancel')}</button><button className="button primary" disabled={workspaceLocked || branchCreating || !isValidBranchName(branchName.trim()) || !branchBase || !branchCarry || (branchBase === 'main' && !mainBranchAvailable)} onClick={() => void createBranch()}>{t('ui.branch.create')}</button></div></div>
+      <div className="sheet-footer"><span /><div><button className="button" disabled={branchCreating} onClick={closeBranchDialog}>{t('ui.common.cancel')}</button><button className="button primary" disabled={workspaceLocked || branchCreating || branchNaming || !isValidBranchName(branchName.trim()) || !branchBase || !branchCarry || (!branchStart && branchBase === 'main' && !mainBranchAvailable)} onClick={() => void createBranch()}>{t('ui.branch.create')}</button></div></div>
     </Sheet>}
     {modal === 'pr' && <Sheet title={t('ui.pr.create')} subtitle={t('ui.pr.subtitle', { branch: currentBranch ?? '' })} onClose={() => setModal(null)}>
       <div className="sheet-body">

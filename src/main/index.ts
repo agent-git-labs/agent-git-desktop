@@ -16,7 +16,7 @@ import { watch, type FSWatcher } from 'node:fs';
 import { CodexHarness, forkThreadWithTemporaryHarness } from './harness';
 import { ClaudeHarness } from './claude-harness';
 import { PreferencesStore } from './preferences';
-import type { DraftSettings } from '../shared/draft-settings';
+import type { DraftSettings, ProjectDraftSettingsUpdate } from '../shared/draft-settings';
 import { PushDivergedError, WorkspaceConversations } from './workspace-conversations';
 import { resolveCommand, runCommand } from './process';
 import { githubStatus, listPullRequests, createPullRequest } from './github';
@@ -307,7 +307,7 @@ function temporaryAi<T>(work: (signal: AbortSignal) => Promise<T>, id?: string):
   });
 }
 
-const navigationHandlers = new Set(['repo:open', 'repo:clone', 'repo:demo', 'conversation:select', 'conversation:start-signing-assistant', 'conversation:start-branch-cleanup', 'conversation:resolve-pull-request', 'conversation:fork', 'conversation:delete', 'conversation:migrate-storage', 'conversation:recover-storage-migration', 'git:create-branch', 'git:checkout', 'git:delete-branch']);
+const navigationHandlers = new Set(['repo:open', 'repo:clone', 'repo:demo', 'conversation:select', 'conversation:start-signing-assistant', 'conversation:start-branch-cleanup', 'conversation:resolve-pull-request', 'conversation:fork', 'conversation:delete', 'conversation:migrate-storage', 'conversation:recover-storage-migration', 'git:create-branch', 'git:create-branch-from-draft', 'git:checkout', 'git:delete-branch']);
 const closeHandshakeHandlers = new Set(['window:cache-read', 'window:cache-update', 'file:save-live', 'view:report', 'view:complete', 'agent:save-queued-edit']);
 async function invokeDesktop(name: string, ...args: any[]): Promise<any> {
   if ((quitRequested || quitting) && !closeHandshakeHandlers.has(name)) throw new Error('The desktop is closing.');
@@ -605,7 +605,7 @@ async function executeMcp(name: string, args: Record<string, any>, options: { no
     case 'repository_forget': return preferences.forget(args.path);
     case 'branch_list': return (await snapshot()).branches.filter(branch => !args.query || branch.name.toLowerCase().includes(args.query.toLowerCase()));
     case 'branch_create': return invokeDesktop('git:create-branch', args.name, { base: args.base ?? 'current', carry: args.carry ?? true }, args.workspacePath);
-    case 'branch_switch': return invokeDesktop('git:checkout', args.name, args.mode, args.ref);
+    case 'branch_switch': return invokeDesktop('git:checkout', args.name, args.mode, args.ref, args.workspacePath);
     case 'branch_delete': return invokeDesktop('git:delete-branch', args.name, { deleteRemote: args.deleteRemote ?? false });
     case 'conversation_list': return invokeDesktop('conversation:list');
     case 'conversation_runtimes': return invokeDesktop('conversation:runtimes');
@@ -823,12 +823,14 @@ async function executeMcp(name: string, args: Record<string, any>, options: { no
       const path = await workspace().data.secretEnv(workspace().context().conversationId, secrets.envFile(args.names));
       return { path, names: [...new Set(args.names as string[])] };
     }
-    case 'settings_read': return { language: languageSettings(), theme: preferences.theme, input: preferences.inputSettings, draftSettings: preferences.draftSettings, agent: preferences.getAgentSelection(harnessId()), harness: harnessId(), caffeine: caffeine !== undefined };
+    case 'settings_read': return { language: languageSettings(), theme: preferences.theme, input: preferences.inputSettings, draftSettings: preferences.draftSettings, draftSettingsState: preferences.getDraftSettingsState(workspace().root || undefined), agent: preferences.getAgentSelection(harnessId()), harness: harnessId(), caffeine: caffeine !== undefined };
     case 'settings_write':
+      if (args.projectDraftSettings !== undefined && !workspace().root) throw new Error('Open a project before changing its writing prompts.');
       if (args.language !== undefined) await invokeDesktop('language:set', args.language);
       if (args.theme !== undefined || args.customCss !== undefined) await invokeDesktop('theme:set', { ...preferences.theme, ...(args.theme === undefined ? {} : { mode: args.theme }), ...(args.customCss === undefined ? {} : { customCss: args.customCss }) });
       if (args.sendShortcut !== undefined) await invokeDesktop('input:set', { sendShortcut: args.sendShortcut });
       if (args.draftSettings !== undefined) await invokeDesktop('draft-settings:set', args.draftSettings);
+      if (args.projectDraftSettings !== undefined) await invokeDesktop('draft-settings:project-set', workspace().root, args.projectDraftSettings);
       return executeMcp('settings_read', {});
     case 'view_show':
       if (args.panel === 'settings') await requestView({ action: 'settings' });
@@ -922,7 +924,7 @@ function registerIpc() {
         emit({ type: 'settings-changed', sidecar }); return sidecar;
       }
       if (actions !== undefined && !Object.hasOwn(profileUpdate, 'model') && !Object.hasOwn(profileUpdate, 'effort')) {
-        const sidecar = await preferences.setSidecarActions(id, tier, actions);
+        const sidecar = await preferences.setSidecarActions(id, tier, actions, automatic);
         emit({ type: 'settings-changed', sidecar }); return sidecar;
       }
       const saved = preferences.sidecarSettings[id][tier];
@@ -932,7 +934,7 @@ function registerIpc() {
       const explicit = model !== undefined || effort !== undefined;
       const models = explicit ? await currentHarness(id).models() : [];
       const next = validateSidecarProfile(models, saved, profileUpdate);
-      const sidecar = await preferences.setSidecarProfile(id, tier, next, actions);
+      const sidecar = await preferences.setSidecarProfile(id, tier, next, actions, automatic);
       emit({ type: 'settings-changed', sidecar }); return sidecar;
     });
     sidecarWrite = write; return write;
@@ -1071,8 +1073,16 @@ function registerIpc() {
     if (runtime().agentSession.state.queue.length) throw new Error(t('system.conversationQueuePending'));
     return activateWorkspace(await workspace().createBranch(name, options));
   }));
+  // MCP: not exposed — transfers only the owning renderer's unsent draft into a new conversation.
+  handle('git:create-branch-from-draft', (name: string, draft: QueuedAgentContent, workspacePath: string) => mutate(async () => {
+    assertWorkspace(workspacePath);
+    if (runtime().agentSession.state.queue.length) throw new Error(t('system.conversationQueuePending'));
+    const result = await workspace().createBranchFromDraft(name, draft);
+    return { ...result, repository: await activateWorkspace(result.repository) };
+  }));
   // MCP: branch_switch
-  handle('git:checkout', (name, mode, ref?: string) => mutate(async () => {
+  handle('git:checkout', (name, mode, ref?: string, workspacePath?: string) => mutate(async () => {
+    assertWorkspace(workspacePath);
     if (runtime().agentSession.state.queue.length) throw new Error(t('system.conversationQueuePending'));
     const repo = workspace().present(await repositoryFor().refresh());
     const matches = repo.branches.filter(branch => branch.name === name && (ref === undefined || branch.ref === ref));
@@ -1387,7 +1397,9 @@ function registerIpc() {
     return repo;
   });
   // MCP: agent_send, agent_resolve_conflict, agent_rebase
-  handle('agent:start', async (input: AgentRequest) => {
+  handle('agent:start', async (input: AgentRequest, workspacePath?: string, conversationId?: string) => {
+    assertWorkspace(workspacePath);
+    if (conversationId !== undefined && conversationId !== workspace().context().conversationId) throw new Error(t('system.conversationChanged'));
     assertIdle(); assertRepo(); workspace().runOptions();
     const target = runtime(), expected = target.conversations.context();
     target.validateRequest(input);
@@ -1647,6 +1659,21 @@ function registerIpc() {
     const drafts = await preferences.setDraftSettings(update);
     emit({ type: 'settings-changed', drafts }); return drafts;
   });
+  const assertDraftProject = (repositoryPath: string) => {
+    if (typeof repositoryPath !== 'string' || !repositoryPath || repositoryPath !== workspace().root) throw new Error(t('system.conversationChanged'));
+  };
+  // MCP: settings_read — the same selected project state is read directly from preferences.
+  handle('draft-settings:state', (repositoryPath?: string) => {
+    if (repositoryPath !== undefined) assertDraftProject(repositoryPath);
+    return preferences.getDraftSettingsState(repositoryPath);
+  });
+  // MCP: settings_write
+  handle('draft-settings:project-set', async (repositoryPath: string, update: ProjectDraftSettingsUpdate) => {
+    assertDraftProject(repositoryPath);
+    const state = await preferences.setProjectDraftSettings(repositoryPath, update);
+    emit({ type: 'settings-changed', projectDrafts: { repositoryPath, overrides: state.project } });
+    return state;
+  });
   // MCP: commit_signing_read
   handle('signing:get', (workspacePath: string) => signingOperation(workspacePath, repository => repository.getCommitSigning()));
   // Signing settings affect the next commit only; they neither pause nor alter an active agent turn.
@@ -1862,7 +1889,7 @@ if (ownsInstance) app.whenReady().then(async () => {
     history: () => invokeDesktop('conversation:current'),
     renameConversation: (id, title) => invokeDesktop('conversation:rename', id, title),
     locale: getLocale,
-    draftSettings: () => preferences.draftSettings,
+    draftSettings: () => preferences.getDraftSettings(workspace().root || undefined),
     progress: progress => emit({ type: 'explanation-progress', progress }),
     run: async input => {
       const signal = quickAiSignal;

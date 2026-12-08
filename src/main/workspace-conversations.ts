@@ -3,7 +3,7 @@ import { cp, lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from 'no
 import { createHash } from 'node:crypto';
 import { ConversationData } from './conversation-data';
 import { isWorkingDirectoryPathSafe } from './conversation-storage';
-import type { CodexThreadHistory, CodexThreadSummary, ConversationForkPhase, ConversationSearchResult, CreateBranchOptions, HarnessId, PullRequestHead, Repository, StorageMigrationInfo } from '../shared/types';
+import type { CodexThreadHistory, CodexThreadSummary, ConversationAttachment, ConversationForkPhase, ConversationSearchResult, CreateBranchOptions, HarnessId, PullRequestHead, QueuedAgentContent, Repository, StorageMigrationInfo } from '../shared/types';
 import { ConversationWorktrees, type ConversationWorktree } from './conversation-worktrees';
 import { RepositoryService, type BranchSnapshot, type CarrySnapshot, type GitTarget } from './repository';
 import type { PreferencesStore } from './preferences';
@@ -522,7 +522,7 @@ export class WorkspaceConversations {
     return this.activate(record, service, saved);
   }
 
-  private async create(root: string, branch: string, options: { startPoint?: string; ref?: string; carry?: CarrySnapshot; branchSnapshot?: BranchSnapshot; legacyId?: string; legacyPath?: string; harness?: HarnessId } = {}): Promise<Repository> {
+  private async create(root: string, branch: string, options: { startPoint?: string; ref?: string; carry?: CarrySnapshot; branchSnapshot?: BranchSnapshot; legacyId?: string; legacyPath?: string; harness?: HarnessId; prepareDraft?: (id: string) => Promise<void> } = {}): Promise<Repository> {
     const previous = this.active;
     let created: ConversationWorktree | undefined;
     try {
@@ -540,6 +540,7 @@ export class WorkspaceConversations {
       await candidate.setConversation(record.stepScope ?? record.threadId ?? record.id);
       if (options.branchSnapshot) await candidate.importBranch(options.branchSnapshot);
       if (options.carry) await candidate.importCarry(options.carry);
+      if (options.prepareDraft) await options.prepareDraft(record.id);
       const repo = await this.activate(record, candidate, history);
       // Adopted legacy conversations keep their existing (possibly absent) mode; only
       // genuinely new conversations receive the persisted default permission. The hook
@@ -686,7 +687,7 @@ export class WorkspaceConversations {
     return this.targetFor(record, parsePullRequestRef(record.ref) ? 'pull' : 'push');
   }
 
-  async createBranch(branch: string, options: CreateBranchOptions = { base: 'current', carry: true }): Promise<Repository> {
+  async createBranch(branch: string, options: CreateBranchOptions = { base: 'current', carry: true }, prepareDraft?: (id: string) => Promise<void>): Promise<Repository> {
     const active = this.record();
     if (typeof branch !== 'string' || !isValidBranchName(branch)) throw new Error(t('repo.invalidBranch'));
     if (!options || !['current', 'main'].includes(options.base) || typeof options.carry !== 'boolean') throw new Error(t('system.branchOptionsInvalid'));
@@ -709,8 +710,22 @@ export class WorkspaceConversations {
     const head = mainHead ?? snapshot?.head ?? repo.head;
     if (!head) throw new Error(t('system.branchCommitRequired'));
     await runCommand('git', ['branch', '--', branch, head], { cwd: repo.path });
-    try { return await this.create(active.repositoryPath, branch, { startPoint: head, ref: `refs/heads/${branch}`, branchSnapshot: snapshot, carry }); }
+    try { return await this.create(active.repositoryPath, branch, { startPoint: head, ref: `refs/heads/${branch}`, branchSnapshot: snapshot, carry, prepareDraft }); }
     catch (error) { throw new Error(t('system.branchCreatedButConversationFailed', { branch, error: error instanceof Error ? error.message : String(error) })); }
+  }
+
+  /** Copies draft images before activation; no agent turn or conversation message is created. */
+  async createBranchFromDraft(branch: string, draft: QueuedAgentContent): Promise<{ repository: Repository; draft: QueuedAgentContent }> {
+    if (!draft || typeof draft.prompt !== 'string' || draft.prompt.length > 2_000_000
+      || (draft.attachments !== undefined && (!Array.isArray(draft.attachments) || draft.attachments.length > 12))
+      || (draft.snippets !== undefined && (!Array.isArray(draft.snippets) || draft.snippets.length > 20))) throw new Error(t('system.validTask'));
+    buildAgentPrompt(draft.prompt, draft.snippets);
+    const images = await this.data.draftImages(this.context().conversationId, (draft.attachments ?? []).map(file => file?.id));
+    const attachments: ConversationAttachment[] = [];
+    const repository = await this.createBranch(branch, { base: 'main', carry: false }, async id => {
+      for (const image of images) attachments.push(await this.data.attachment(id, image));
+    });
+    return { repository, draft: { prompt: draft.prompt, attachments, snippets: structuredClone(draft.snippets ?? []) } };
   }
 
   async bind(threadId: string, harness = this.harness()): Promise<Repository> {

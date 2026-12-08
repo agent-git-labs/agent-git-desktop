@@ -18,6 +18,23 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
   return { directory, path: join(directory, 'preferences.json'), store: new PreferencesStore(directory) };
 }
 
+test('combined sidecar updates and queued automatic changes preserve every requested setting', async t => {
+  const { directory, store } = await fixture(t);
+  await store.load();
+  await store.setSidecarProfile('codex', 'smart', { model: 'branch-model' }, ['branch-name'], { 'branch-name': false });
+  assert.equal(store.sidecarSettings.codex.smart.model, 'branch-model');
+  assert.equal(sidecarTierFor(store.sidecarSettings.codex, 'branch-name'), 'smart');
+  assert.equal(store.sidecarSettings.codex.automatic?.['branch-name'], false);
+  await Promise.all([
+    store.setSidecarActions('codex', 'quick', ['branch-name'], { 'commit-message': false }),
+    store.setSidecarAutomatic('codex', { 'pr-description': false }),
+  ]);
+  const restored = new PreferencesStore(directory); await restored.load();
+  assert.equal(sidecarTierFor(restored.sidecarSettings.codex, 'branch-name'), 'quick');
+  for (const action of ['branch-name', 'commit-message', 'pr-description'] as const) assert.equal(restored.sidecarSettings.codex.automatic?.[action], false);
+  assert.equal(restored.sidecarSettings.claude.automatic?.['branch-name'], true);
+});
+
 test('draft prompts migrate old preferences, normalize invalid fields, and preserve independent concurrent updates', async t => {
   const { directory, path, store } = await fixture(t);
   assert.deepEqual(store.draftSettings, DEFAULT_DRAFT_SETTINGS);
@@ -34,7 +51,7 @@ test('draft prompts migrate old preferences, normalize invalid fields, and prese
     store.setLanguage('zh-CN'),
     store.setSidecarProfile('claude', 'quick', { model: 'test-model' }),
   ]);
-  const expected = { commitPrompt: 'Write the commit message in Chinese.', prPrompt: 'Write the PR in German.' };
+  const expected = { ...DEFAULT_DRAFT_SETTINGS, commitPrompt: 'Write the commit message in Chinese.', prPrompt: 'Write the PR in German.' };
   const loaded = new PreferencesStore(directory); await loaded.load();
   assert.deepEqual(loaded.draftSettings, expected);
   assert.equal(loaded.language, 'zh-CN');
@@ -58,6 +75,69 @@ test('failed draft prompt writes retain the saved settings and can be retried', 
   await rm(path, { recursive: true }); await writeFile(path, saved);
   await store.setDraftSettings({ commitPrompt: 'Retried update' });
   assert.equal(store.draftSettings.commitPrompt, 'Retried update');
+});
+
+test('project prompts override individual fields, inherit live global changes, and persist concurrent writes', async t => {
+  const { directory, store } = await fixture(t);
+  const first = '/workspace/first', second = '/workspace/second';
+  await Promise.all([
+    store.setProjectDraftSettings(first, { commitPrompt: 'Use the first project convention.' }),
+    store.setProjectDraftSettings(first, { branchPrompt: 'Use feature/ followed by the issue number.' }),
+    store.setProjectDraftSettings(second, { prPrompt: 'Use the second project PR template.' }),
+    store.setDraftSettings({ commitPrompt: 'Use the global commit convention.', prPrompt: 'Use the global PR template.' }),
+    store.setLanguage('de'),
+  ]);
+  const reloaded = new PreferencesStore(directory); await reloaded.load();
+  assert.deepEqual(reloaded.getDraftSettings(first), {
+    commitPrompt: 'Use the first project convention.', prPrompt: 'Use the global PR template.', branchPrompt: 'Use feature/ followed by the issue number.',
+  });
+  assert.equal(reloaded.getDraftSettings(second).prPrompt, 'Use the second project PR template.');
+  assert.equal(reloaded.getDraftSettings(second).commitPrompt, 'Use the global commit convention.');
+  assert.deepEqual(reloaded.getDraftSettings('/workspace/new'), reloaded.draftSettings);
+  assert.equal(reloaded.language, 'de');
+  await reloaded.setDraftSettings({ prPrompt: 'Updated global PR template.' });
+  assert.equal(reloaded.getDraftSettings(first).prPrompt, 'Updated global PR template.');
+  assert.equal(reloaded.getDraftSettings(second).prPrompt, 'Use the second project PR template.');
+  await reloaded.setProjectDraftSettings(first, { commitPrompt: null });
+  assert.equal(reloaded.getDraftSettings(first).commitPrompt, 'Use the global commit convention.');
+  assert.deepEqual(reloaded.getDraftSettingsState(first).project, { branchPrompt: 'Use feature/ followed by the issue number.' });
+  const copy = reloaded.getDraftSettingsState(first); copy.global.prPrompt = 'Caller mutation'; copy.project.branchPrompt = 'Caller mutation'; copy.effective.branchPrompt = 'Caller mutation';
+  assert.equal(reloaded.getDraftSettings(first).branchPrompt, 'Use feature/ followed by the issue number.');
+  await reloaded.setProjectDraftSettings(first, { branchPrompt: null });
+  const final = new PreferencesStore(directory); await final.load();
+  assert.deepEqual(final.getDraftSettingsState(first).project, {});
+  assert.deepEqual(final.getDraftSettings(first), final.draftSettings);
+});
+
+test('invalid project settings and failed writes leave saved overrides unchanged', async t => {
+  const { path, store } = await fixture(t);
+  const project = '/workspace/project';
+  await store.setProjectDraftSettings(project, { branchPrompt: 'Use fix/ for bug reports.' });
+  const previous = store.getDraftSettingsState(project), saved = await readFile(path, 'utf8');
+  for (const invalid of [null, [], { unknown: 'value' }, { branchPrompt: ' ' }, { prPrompt: 'bad\0text' }, { commitPrompt: 'x'.repeat(12_001) }]) {
+    await assert.rejects(store.setProjectDraftSettings(project, invalid as never));
+  }
+  await assert.rejects(store.setProjectDraftSettings('relative/path', {}));
+  await rm(path); await mkdir(path);
+  await assert.rejects(store.setProjectDraftSettings(project, { branchPrompt: null }));
+  assert.deepEqual(store.getDraftSettingsState(project), previous);
+  await rm(path, { recursive: true }); await writeFile(path, saved);
+  await store.setProjectDraftSettings(project, { branchPrompt: null });
+  assert.deepEqual(store.getDraftSettingsState(project).project, {});
+});
+
+test('malformed stored project prompts retain only valid paths and override fields', async t => {
+  const { path, store } = await fixture(t);
+  await writeFile(path, JSON.stringify({
+    projectDraftSettings: {
+      '/workspace/project': { branchPrompt: 'Use concise branch names.', commitPrompt: 42, prPrompt: null, unknown: 'Ignored' },
+      '/workspace/invalid': [], 'relative/path': { commitPrompt: 'Ignored' },
+    },
+  }));
+  await store.load();
+  assert.deepEqual(store.getDraftSettingsState('/workspace/project').project, { branchPrompt: 'Use concise branch names.' });
+  assert.deepEqual(store.getDraftSettings('/workspace/invalid'), DEFAULT_DRAFT_SETTINGS);
+  assert.equal(store.getDraftSettings('/workspace/project').commitPrompt, DEFAULT_DRAFT_SETTINGS.commitPrompt);
 });
 
 test('model settings and Enterprise host names persist alongside other settings', async t => {

@@ -2,7 +2,7 @@ import type { AgentSelection, ChatMessage, HarnessId } from './types';
 
 export type SidecarTier = 'smart' | 'quick';
 export type SidecarProfileKey = SidecarTier | 'guardrail';
-export type SidecarAction = 'explanation' | 'step-review' | 'step-summary' | 'conversation-title' | 'commit-message' | 'pr-description';
+export type SidecarAction = 'explanation' | 'step-review' | 'step-summary' | 'conversation-title' | 'commit-message' | 'pr-description' | 'branch-name';
 export type SidecarAssignments = Record<SidecarAction, SidecarTier>;
 export type SidecarAutomatic = Partial<Record<SidecarAction, boolean>>;
 export type SidecarProfile = AgentSelection;
@@ -14,9 +14,9 @@ export interface SidecarApi {
   write(harness: HarnessId, tier: SidecarProfileKey, update: SidecarUpdate): Promise<SidecarSettings>;
 }
 
-export type AiDraftKind = 'step-summary' | 'commit-message' | 'pr-description' | 'conversation-title';
-export interface AiDraftRequest { kind: AiDraftKind; workspacePath: string; stepIds?: string[]; base?: string }
-export interface AiDraftResult { title?: string; summary?: string; message?: string; body?: string }
+export type AiDraftKind = 'step-summary' | 'commit-message' | 'pr-description' | 'conversation-title' | 'branch-name';
+export interface AiDraftRequest { kind: AiDraftKind; workspacePath: string; stepIds?: string[]; base?: string; utterance?: string }
+export interface AiDraftResult { title?: string; summary?: string; message?: string; body?: string; branchName?: string }
 export interface ExplanationTarget {
   path: string;
   stepIds: string[];
