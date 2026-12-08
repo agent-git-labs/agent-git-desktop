@@ -52,12 +52,12 @@ export function HelpTooltip({ label, help, children, part, className = '', focus
   </>;
 }
 
-export function HelpIconButton({ label, help, disabled, busy, onClick, onMouseDown, children, part, className = '', 'aria-haspopup': ariaHasPopup, 'aria-pressed': ariaPressed }: {
-  part?: string; className?: string; label: string; help: string; disabled?: boolean; busy?: boolean; onClick: () => void; onMouseDown?: MouseEventHandler<HTMLButtonElement>; children: ReactNode; 'aria-haspopup'?: 'dialog'; 'aria-pressed'?: boolean;
+export function HelpIconButton({ label, help, disabled, busy, onClick, onMouseDown, children, part, variant = 'icon', className = '', 'aria-haspopup': ariaHasPopup, 'aria-pressed': ariaPressed }: {
+  part?: string; variant?: 'icon' | 'toolbar'; className?: string; label: string; help: string; disabled?: boolean; busy?: boolean; onClick: () => void; onMouseDown?: MouseEventHandler<HTMLButtonElement>; children: ReactNode; 'aria-haspopup'?: 'dialog'; 'aria-pressed'?: boolean;
 }) {
   const unavailable = disabled || busy;
   return <HelpTooltip label={label} help={help} part={part} focusable={unavailable}>
-    {({ describedBy, close }) => <button type="button" className={`icon-button ${className}`} aria-label={label} aria-describedby={describedBy} aria-haspopup={ariaHasPopup} aria-pressed={ariaPressed} aria-busy={busy || undefined} disabled={unavailable} onMouseDown={onMouseDown} onClick={() => { close(); onClick(); }}>
+    {({ describedBy, close }) => <button type="button" className={`${variant === 'toolbar' ? 'toolbar-button' : 'icon-button'} ${className}`} aria-label={label} aria-describedby={describedBy} aria-haspopup={ariaHasPopup} aria-pressed={ariaPressed} aria-busy={busy || undefined} disabled={unavailable} onMouseDown={onMouseDown} onClick={() => { close(); onClick(); }}>
       {children}
     </button>}
   </HelpTooltip>;

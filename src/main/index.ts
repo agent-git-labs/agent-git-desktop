@@ -2,7 +2,7 @@ import { ConversationRegistry } from './conversation-registry';
 import { prepareNpmWorkspace } from './npm-workspace';
 import { ConversationRuntime } from './conversation-runtime';
 import { guardBrokenStderr } from './stderr-guard';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, powerSaveBlocker, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, powerSaveBlocker, safeStorage, shell, type MenuItemConstructorOptions } from 'electron';
 import { homedir } from 'node:os';
 import { resolveLocale, type LanguagePreference, type LanguageSettings } from '../shared/i18n';
 import { t, getLocale, setLocale } from './i18n';
@@ -85,6 +85,12 @@ function updateRuntimeView(current: ConversationRuntime) {
   const preferred = viewers.find(state => state === currentWindow()) ?? viewers[0];
   current.view = { ...(preferred?.view ?? current.view), dirty: viewers.some(state => state.view?.dirty) };
 }
+function projectWindowTitle(path?: string) {
+  return path ? `${basename(path)} — Agent Git` : 'Agent Git';
+}
+function updateWindowTitle(state: DesktopWindow) {
+  if (!state.window.isDestroyed()) state.window.setTitle(projectWindowTitle(state.selected?.conversations.root ?? state.workspace.root));
+}
 let preferences: PreferencesStore;
 let desktopConversations: WorkspaceConversations;
 let aiActions: AiActions;
@@ -130,6 +136,7 @@ const runtimes = new ConversationRegistry({
       state.selected = current; state.view = current ? { ...structuredClone(current.view), dirty: false } : undefined;
       if (previous) updateRuntimeView(previous);
       if (current) updateRuntimeView(current);
+      updateWindowTitle(state);
     }
   },
   create: conversations => new ConversationRuntime({
@@ -142,7 +149,7 @@ const runtimes = new ConversationRegistry({
     },
   }),
   removed: current => {
-    for (const state of windows.values()) if (state.selected === current) { state.selected = undefined; state.view = undefined; }
+    for (const state of windows.values()) if (state.selected === current) { state.selected = undefined; state.view = undefined; updateWindowTitle(state); }
     closeWatcher(current.conversations.context().workspacePath);
     approvalSuggestions.remove(current);
     const path = current.conversations.context().workspacePath;
@@ -477,6 +484,7 @@ async function reportSeedFailure(current: ConversationRuntime): Promise<void> {
 async function openRepository(path: string) {
   const repo = await workspace().open(path, { captureCurrent: !runtimes.selected?.active });
   await preferences.recent(workspace().root);
+  installMenu();
   return activateWorkspace(repo);
 }
 async function openProject(path: string): Promise<ProjectOpenResult> {
@@ -489,11 +497,15 @@ async function openProject(path: string): Promise<ProjectOpenResult> {
   assertOpen();
   const root = await source.workspace.worktrees.openRepository(path);
   assertOpen();
+  const existing = [source, ...windows.values()].find(state => !state.closing && !state.window.isDestroyed() && state.workspace.root === root);
+  if (existing) {
+    await preferences.recent(root);
+    installMenu();
+    if (existing.window.isMinimized()) existing.window.restore();
+    existing.window.show(); existing.window.focus();
+    return { windowId: existing.window.id };
+  }
   if (source.workspace.root) {
-    if (root === source.workspace.root) {
-      source.window.show(); source.window.focus();
-      return { windowId: source.window.id };
-    }
     const destination = await createWindow(undefined, root);
     return { windowId: destination.window.id };
   }
@@ -541,12 +553,29 @@ async function demoRepository() {
 function languageSettings(): LanguageSettings {
   return { preference: preferences.language, resolved: resolveLocale(preferences.language, app.getLocale()) };
 }
+async function openRecentProject(path: string) {
+  if (!desktopReady || quitting || quitRequested) return;
+  const source = focusedWindow ?? windows.values().next().value;
+  try {
+    if (source) await windowScope.run(source, () => runtimes.within(source.selected, () => openProject(path)));
+    else await createWindow(undefined, path);
+  } catch (error) { dialog.showErrorBox(t('menu.openRecent'), String(error)); }
+}
+function recentProjectsMenu(): MenuItemConstructorOptions[] {
+  return preferences.recentPaths.length ? preferences.recentPaths.map(path => ({
+    label: `${basename(path)} — ${dirname(path)}`,
+    click: () => { void openRecentProject(path); },
+  })) : [{ label: t('menu.noRecentProjects'), enabled: false }];
+}
 function installMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Agent Git', submenu: [{ role: 'about', label: t('menu.about') }, { type: 'separator' }, { role: 'hide', label: t('menu.hide') }, { role: 'quit', label: t('menu.quit') }] },
-    { label: ({ en: 'File', 'zh-CN': '文件', de: 'Datei' })[getLocale()], submenu: [{ label: ({ en: 'New Window', 'zh-CN': '新建窗口', de: 'Neues Fenster' })[getLocale()], accelerator: 'CmdOrCtrl+Shift+N', click: () => newDesktopWindow() }, { role: 'close' }] },
+    { label: ({ en: 'File', 'zh-CN': '文件', de: 'Datei' })[getLocale()], submenu: [{ label: ({ en: 'New Window', 'zh-CN': '新建窗口', de: 'Neues Fenster' })[getLocale()], accelerator: 'CmdOrCtrl+Shift+N', click: () => newDesktopWindow() }, { label: t('menu.openRecent'), submenu: recentProjectsMenu() }, { role: 'close' }] },
     { label: t('menu.edit'), submenu: [{ role: 'undo', label: t('menu.undo') }, { role: 'redo', label: t('menu.redo') }, { type: 'separator' }, { role: 'cut', label: t('menu.cut') }, { role: 'copy', label: t('menu.copy') }, { role: 'paste', label: t('menu.paste') }, { role: 'selectAll', label: t('menu.selectAll') }] },
     { label: t('menu.view'), submenu: [{ role: 'reload', label: t('menu.reload') }, { role: 'toggleDevTools', label: t('menu.devTools') }, { role: 'resetZoom', label: t('menu.resetZoom') }, { role: 'zoomIn', label: t('menu.zoomIn') }, { role: 'zoomOut', label: t('menu.zoomOut') }] },
+  ]));
+  if (process.platform === 'darwin') app.dock?.setMenu(Menu.buildFromTemplate([
+    { label: t('menu.openRecent'), submenu: recentProjectsMenu() },
   ]));
 }
 
@@ -642,7 +671,11 @@ async function executeMcp(name: string, args: Record<string, any>, options: { no
       return invokeDesktop('repo:open', args.destination);
     });
     case 'repository_refresh': return invokeDesktop('repo:refresh');
-    case 'repository_forget': return preferences.forget(args.path);
+    case 'repository_forget': {
+      const paths = await preferences.forget(args.path);
+      installMenu();
+      return paths;
+    }
     case 'branch_list': return (await snapshot()).branches.filter(branch => !args.query || branch.name.toLowerCase().includes(args.query.toLowerCase()));
     case 'branch_create': return invokeDesktop('git:create-branch', args.name, { base: args.base ?? 'current', carry: args.carry ?? true }, args.workspacePath);
     case 'branch_switch': return invokeDesktop('git:checkout', args.name, args.mode, args.ref, args.workspacePath);
@@ -1048,6 +1081,12 @@ function registerIpc() {
   const assertWorkspace = (workspacePath?: string) => {
     if (workspacePath !== undefined && workspacePath !== assertRepo()) throw new Error(t('system.conversationChanged'));
   };
+  // MCP: not exposed — reveals the user's file in the system file manager through the file tab menu.
+  handle('file:reveal', async (path: string, workspacePath: string) => {
+    if (typeof workspacePath !== 'string') throw new Error(t('system.conversationChanged'));
+    assertWorkspace(workspacePath);
+    shell.showItemInFolder(await repositoryFor().filePathForReveal(path));
+  });
   /** Keeps repository-scoped settings bound to one stable conversation while its storage may move. */
   const signingOperation = async <T,>(workspacePath: string, work: (repository: ReturnType<typeof repositoryFor>) => Promise<T>): Promise<T> => {
     assertWorkspace(workspacePath);
@@ -1792,7 +1831,7 @@ async function resumeWindow(state: DesktopWindow) {
 }
 async function createWindow(source?: DesktopWindow, projectPath?: string): Promise<DesktopWindow> {
   if (quitting || quitRequested) throw new Error('The desktop is closing.');
-  const window = new BrowserWindow({ title: 'Agent Git', icon: join(__dirname, '../assets/icon.png'), width: 1500, height: 960, minWidth: 1100, minHeight: 700, titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 20 }, backgroundColor: '#f5f5f7', webPreferences: { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  const window = new BrowserWindow({ title: projectWindowTitle(projectPath), icon: join(__dirname, '../assets/icon.png'), width: 1500, height: 960, minWidth: 1100, minHeight: 700, titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 20 }, backgroundColor: '#f5f5f7', webPreferences: { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   const cacheId = randomUUID();
   const restoredCache = windowCaches.claim(cacheId, !projectPath);
   const state: DesktopWindow = { window, workspace: desktopConversations.forkView(), cacheId, ready: false, closing: false, allowClose: false };
@@ -1803,6 +1842,8 @@ async function createWindow(source?: DesktopWindow, projectPath?: string): Promi
     windowCaches.update(cacheId, { workspacePath: source.selected?.conversations.context().workspacePath ?? '', prompt: '', attachments: [], snippets: [], ...(view ? { view } : {}) });
   }
   windows.set(window.id, state); focusedWindow = state;
+  // The static HTML title must not replace the selected project's native window title.
+  window.on('page-title-updated', event => event.preventDefault());
   window.on('focus', () => { focusedWindow = state; if (state.selected) updateRuntimeView(state.selected); });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => { if (url !== window.webContents.getURL()) event.preventDefault(); });

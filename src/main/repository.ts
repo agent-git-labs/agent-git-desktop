@@ -573,6 +573,16 @@ export class RepositoryService {
     return this.serial(async () => this.decodeText(await this.fileBytes(path)));
   }
 
+  filePathForReveal(path: string): Promise<string> {
+    return this.serial(async () => {
+      if (this.archived) throw new Error(t('repo.archivedReadOnly'));
+      if (typeof path !== 'string') throw new Error(t('repo.invalidPath'));
+      const full = await this.safePath(path);
+      if (!(await stat(full)).isFile()) throw new Error(t('repo.regularFileRequired'));
+      return full;
+    });
+  }
+
   readFilePreview(path: string): Promise<FilePreview> {
     return this.serial(async () => {
       const data = await this.fileBytes(path);

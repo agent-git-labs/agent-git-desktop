@@ -92,6 +92,7 @@ const api: DesktopApi = {
   refresh: () => ipcRenderer.invoke('repo:refresh'),
   readFile: path => ipcRenderer.invoke('file:read', path),
   readFilePreview: path => ipcRenderer.invoke('file:preview', path),
+  revealFile: (path, workspacePath) => ipcRenderer.invoke('file:reveal', path, workspacePath),
   saveFile: (path, content, expectedContent, workspacePath) => ipcRenderer.invoke('file:save', path, content, expectedContent, workspacePath),
   saveLiveFile: (path, content, expectedContent, workspacePath) => ipcRenderer.invoke('file:save-live', path, content, expectedContent, workspacePath),
   checkpoint: (title, actor) => ipcRenderer.invoke('step:create', title, actor),
