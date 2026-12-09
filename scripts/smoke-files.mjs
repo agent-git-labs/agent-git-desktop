@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -16,9 +16,11 @@ await copyFile('build/icon.png', join(temporary, 'slow.png'));
 await writeFile(join(temporary, 'broken.png'), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]));
 await writeFile(join(temporary, 'binary.bin'), Buffer.from([0, 255, 1]));
 await writeFile(join(temporary, 'source.txt'), 'Original text\n');
+await mkdir(join(temporary, 'folder'));
+await writeFile(join(temporary, 'large.bin'), Buffer.alloc(5 * 1024 * 1024 + 1));
 const repository = {
   path: temporary, name: 'Image preview test', branch: 'main', head: '', ahead: 0, behind: 0,
-  files: [], filePaths: ['image.PNG', 'small.png', 'slow.png', 'broken.png', 'binary.bin', 'source.txt'],
+  files: [], filePaths: ['image.PNG', 'small.png', 'slow.png', 'broken.png', 'binary.bin', 'source.txt', 'folder', 'large.bin'],
   branches: [], commits: [], steps: [],
 };
 
@@ -53,11 +55,18 @@ try {
     if (path === 'slow.png') await new Promise(resolve => { releaseSlow = resolve; });
     return value;
   });
+  await page.exposeFunction('revealPath', async (path, workspacePath) => {
+    assert.equal(workspacePath, temporary);
+    return service.filePathForReveal(path);
+  });
   await page.addInitScript(repository => {
     window.saveCalls = 0;
+    window.revealedPaths = [];
+    window.savedText = 'Original text\n';
     window.desktop = {
       getLanguage: async () => ({ preference: 'en', resolved: 'en' }),
       getInputSettings: async () => ({ sendShortcut: 'mod-enter' }),
+      sidecar: { read: async () => undefined },
       info: async () => ({ version: 'test', platform: 'darwin', harnesses: [], github: { installed: false, authenticated: false }, recentPaths: [] }),
       getTheme: async () => ({ mode: 'light', customCss: '' }),
       onAgentEvent: () => () => {},
@@ -70,8 +79,9 @@ try {
       openRepository: async () => repository,
       refresh: async () => repository,
       readFile: async () => { throw new Error('The preview must not use the text-only file endpoint.'); },
-      readFilePreview: path => window.readPreview(path),
-      saveFile: async () => { window.saveCalls++; return repository; },
+      readFilePreview: path => path === 'source.txt' ? Promise.resolve({ kind: 'text', content: window.savedText }) : window.readPreview(path),
+      revealFile: async (path, workspacePath) => window.revealedPaths.push(await window.revealPath(path, workspacePath)),
+      saveLiveFile: async (_path, content) => { window.saveCalls++; window.savedText = content; return repository; },
       diff: async (_ids, path) => ({ path, before: '', after: '', binary: true, additions: 0, deletions: 0 }),
     };
   }, repository);
@@ -83,12 +93,10 @@ try {
     const image = document.querySelector('[data-part="image-preview"] img');
     return image?.alt === path && image.complete && image.naturalWidth > 0;
   }, path);
-  const save = page.getByRole('button', { name: 'Save and record Step · ⌘S', exact: true });
   await selectFile('image.PNG');
   await waitForImage('image.PNG');
   assert.equal(await page.getByRole('button', { name: 'Preview', exact: true }).count(), 1);
   assert.equal(await page.locator('.monaco-editor').count(), 0);
-  assert.equal(await save.isDisabled(), true);
   await page.keyboard.press('ControlOrMeta+s');
   assert.equal(await page.evaluate(() => window.saveCalls), 0);
   const imageBounds = await page.locator('.image-preview img').boundingBox();
@@ -101,12 +109,38 @@ try {
   await waitForImage('image.PNG');
   await selectFile('broken.png');
   await page.getByText('The image could not be decoded.', { exact: false }).waitFor();
+  const metadata = page.locator('[data-part="file-metadata"]');
+  await metadata.getByRole('heading', { name: 'File information', exact: true }).waitFor();
+  await metadata.getByRole('button', { name: 'Show in Finder', exact: true }).click();
+  await page.waitForFunction(path => window.revealedPaths.includes(path), join(temporary, 'broken.png'));
+  assert.equal(await page.locator('.error-banner').count(), 0);
   await selectFile('small.png');
   await waitForImage('small.png');
   assert.equal(await page.locator('.image-preview-info').textContent(), '16 × 16 px');
   await selectFile('binary.bin');
   await page.getByText('This file does not support text editing or image preview.').waitFor();
+  assert.equal(await metadata.getByText('3 bytes', { exact: true }).count(), 1);
+  assert.equal(await metadata.getByText(join(temporary, 'binary.bin'), { exact: true }).count(), 1);
   assert.equal(await page.locator('.error-banner').count(), 0);
+
+  for (const path of ['folder', 'large.bin']) {
+    await selectFile(path);
+    await metadata.getByText(join(temporary, path), { exact: true }).waitFor();
+    assert.equal(await page.locator('.error-banner').count(), 0);
+    assert.equal(await page.getByText('Cannot display this file', { exact: true }).count(), 0);
+    assert.equal(await page.locator('.monaco-editor').count(), 0);
+    await page.keyboard.press('ControlOrMeta+s');
+    assert.equal(await page.evaluate(() => window.saveCalls), 0);
+    if (path === 'folder') {
+      assert.equal(await metadata.getByText('Folder', { exact: true }).count(), 1);
+      assert.equal(await metadata.getByText('Size', { exact: true }).count(), 0);
+    } else {
+      assert.equal(await metadata.getByText('5,242,881 bytes', { exact: true }).count(), 1);
+      assert.equal(await metadata.getByText('Preview is available for files up to 5 MiB.', { exact: true }).count(), 1);
+    }
+    await metadata.getByRole('button', { name: 'Show in Finder', exact: true }).click();
+    await page.waitForFunction(path => window.revealedPaths.includes(path), join(temporary, path));
+  }
 
   await selectFile('source.txt');
   const editor = page.getByRole('textbox', { name: 'File contents', exact: true });
@@ -115,10 +149,12 @@ try {
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.insertText('Changed text\n');
   await page.waitForFunction(() => !!document.querySelector('.dirty-dot'));
-  assert.equal(await save.isEnabled(), true);
   await selectFile('small.png');
   await waitForImage('small.png');
-  assert.equal(await save.isDisabled(), true);
+  assert.equal(await page.evaluate(() => window.saveCalls), 1);
+  assert.equal(await page.evaluate(() => window.savedText), 'Changed text\n');
+  await page.keyboard.press('ControlOrMeta+s');
+  assert.equal(await page.evaluate(() => window.saveCalls), 1);
   assert.equal(await page.locator('.dirty-dot').count(), 0);
 
   await selectFile('slow.png');
@@ -134,7 +170,7 @@ try {
   assert.equal(await page.locator('.error-banner').count(), 0);
   assert.equal(await readFile(join(temporary, 'source.txt'), 'utf8'), 'Original text\n');
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ ok: true, pngPreview: true, readOnly: true, textEditing: true, corruptImageRecovery: true, staleRequestsIgnored: true, binaryDiff: true }));
+  console.log(JSON.stringify({ ok: true, pngPreview: true, readOnly: true, textEditing: true, corruptImageRecovery: true, staleRequestsIgnored: true, binaryDiff: true, directoryMetadata: true, oversizedMetadata: true, finderPaths: true }));
 } finally {
   releaseSlow?.();
   await browser?.close();

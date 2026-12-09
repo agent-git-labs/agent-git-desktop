@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test, { beforeEach } from 'node:test';
-import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RepositoryService } from '../src/main/repository';
@@ -21,6 +23,11 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
   // File reads require only the selected root; bypass opening a repository to avoid Git mutations.
   Object.assign(service, { path: root });
   return { temporary, root, service };
+}
+
+async function fileMetadata(root: string, path: string) {
+  const full = join(root, path), info = await stat(full);
+  return { path: full, type: info.isFile() ? 'file' : info.isDirectory() ? 'directory' : 'other', ...(info.isFile() ? { size: info.size } : {}), modifiedAt: info.mtime.toISOString() };
 }
 
 test('image previews preserve PNG bytes and use a fixed image MIME type', async t => {
@@ -46,7 +53,7 @@ test('message links open generated images excluded from the repository file list
   for (const href of [path, join(root, path)]) {
     const link = resolveMessageLink(href, repository);
     assert.ok(link?.kind === 'file', 'An image link must not depend on the Git file list.');
-    assert.deepEqual(await service.readFilePreview(link.path), { kind: 'image', dataUrl: `data:image/png;base64,${png.toString('base64')}` });
+    assert.deepEqual(await service.readFilePreview(link.path), { kind: 'image', dataUrl: `data:image/png;base64,${png.toString('base64')}`, metadata: await fileMetadata(root, path) });
   }
 });
 
@@ -86,25 +93,35 @@ test('image reads retain repository path and symbolic-link boundaries', async t 
     await assert.rejects(service.readFilePreview(path));
   }
   await assert.rejects(service.readFilePreview('escape.png'), /Symbolic links pointing outside/);
-  assert.deepEqual(await service.readFilePreview('alias.png'), { kind: 'image', dataUrl: `data:image/png;base64,${png.toString('base64')}` });
+  assert.deepEqual(await service.readFilePreview('alias.png'), { kind: 'image', dataUrl: `data:image/png;base64,${png.toString('base64')}`, metadata: await fileMetadata(root, 'alias.png') });
   const unopened = new RepositoryService(join(temporary, 'unopened-state'));
   await assert.rejects(unopened.readFilePreview('inside.png'), /Open a Git repository first/);
 });
 
-test('image reads reject oversized files and directories', async t => {
+test('previews return metadata for oversized files and directories while text reads remain strict', async t => {
   const { root, service } = await fixture(t);
   const large = Buffer.alloc(maxFileBytes + 1);
   png.copy(large);
   await writeFile(join(root, 'large.png'), large);
   await writeFile(join(root, 'limit.png'), large.subarray(0, maxFileBytes));
   await mkdir(join(root, 'directory.png'));
-  await assert.rejects(service.readFilePreview('large.png'), /5 MiB/);
+  assert.deepEqual(await service.readFilePreview('large.png'), { kind: 'metadata', metadata: await fileMetadata(root, 'large.png'), reason: 'too-large' });
+  await assert.rejects(service.readFile('large.png'), /5 MiB/);
   const allowed = await service.readFilePreview('limit.png');
   assert.equal(allowed.kind, 'image');
   if (allowed.kind !== 'image') assert.fail('An image at the size limit must remain available.');
   assert.equal(Buffer.from(allowed.dataUrl.split(',')[1], 'base64').length, maxFileBytes);
-  await assert.rejects(service.readFilePreview('directory.png'), /regular file/);
+  assert.deepEqual(await service.readFilePreview('directory.png'), { kind: 'metadata', metadata: await fileMetadata(root, 'directory.png'), reason: 'not-file' });
+  await assert.rejects(service.readFile('directory.png'), /regular file/);
   await assert.rejects(service.readFilePreview('missing.png'), /ENOENT/);
+});
+
+test('special files return metadata without opening their contents', { skip: process.platform === 'win32', timeout: 5000 }, async t => {
+  const { root, service } = await fixture(t);
+  await promisify(execFile)('mkfifo', [join(root, 'pipe')]);
+  const preview = await service.readFilePreview('pipe');
+  assert.deepEqual(preview, { kind: 'metadata', metadata: await fileMetadata(root, 'pipe'), reason: 'not-file' });
+  assert.equal(await service.filePathForReveal('pipe'), join(root, 'pipe'));
 });
 
 test('file manager paths stay inside the workspace and do not read file contents', async t => {
@@ -113,13 +130,19 @@ test('file manager paths stay inside the workspace and do not read file contents
   await writeFile(join(temporary, 'outside.txt'), 'Outside the workspace.');
   await symlink(join(temporary, 'outside.txt'), join(root, 'escape.txt'));
   await mkdir(join(root, 'directory'));
+  await symlink(join(root, 'directory'), join(root, 'directory-link'));
+  await symlink(temporary, join(root, 'outside-directory'));
   assert.equal(await service.filePathForReveal('large.bin'), join(root, 'large.bin'));
   for (const path of ['../outside.txt', join(temporary, 'outside.txt'), '.git/config', 'directory/../large.bin', 'directory\\large.bin', 'large.bin\0']) {
     await assert.rejects(service.filePathForReveal(path));
   }
   await assert.rejects(service.filePathForReveal('escape.txt'), /Symbolic links pointing outside/);
   await assert.rejects(service.filePathForReveal('missing.txt'), /ENOENT/);
-  await assert.rejects(service.filePathForReveal('directory'), /regular file/);
+  assert.equal(await service.filePathForReveal('directory'), join(root, 'directory'));
+  assert.equal(await service.filePathForReveal('directory-link'), join(root, 'directory-link'));
+  assert.equal((await service.readFilePreview('directory-link')).kind, 'metadata');
+  await assert.rejects(service.filePathForReveal('outside-directory'), /Symbolic links pointing outside/);
+  await assert.rejects(service.readFilePreview('outside-directory'), /Symbolic links pointing outside/);
 });
 
 test('image previews recognize file signatures independently of filename extensions', async t => {
@@ -145,8 +168,8 @@ test('unknown binary data and invalid UTF-8 remain unavailable to text editing',
   const { root, service } = await fixture(t);
   await writeFile(join(root, 'unknown.png'), Buffer.from([0, 1, 2, 255]));
   await writeFile(join(root, 'invalid.txt'), Buffer.from([0xff, 0xfe, 0xff]));
-  assert.deepEqual(await service.readFilePreview('unknown.png'), { kind: 'binary' });
+  assert.deepEqual(await service.readFilePreview('unknown.png'), { kind: 'binary', metadata: await fileMetadata(root, 'unknown.png') });
   await assert.rejects(service.readFile('unknown.png'), /binary file/);
-  assert.deepEqual(await service.readFilePreview('invalid.txt'), { kind: 'binary' });
+  assert.deepEqual(await service.readFilePreview('invalid.txt'), { kind: 'binary', metadata: await fileMetadata(root, 'invalid.txt') });
   await assert.rejects(service.readFile('invalid.txt'), /valid UTF-8/);
 });

@@ -18,7 +18,11 @@ export interface Commit { sha: string; shortSha: string; subject: string; author
 export interface ConversationArchive { reason: 'head-changed'; archivedAt: string; previousHead: string; currentHead: string }
 export interface Repository { archived?: ConversationArchive; path: string; name: string; branch: string; head: string; repositoryPath?: string; logicalBranch?: string; logicalBranchRef?: string; conversationId?: string; localConversationId?: string; conversationDirectory?: string; harness?: HarnessId; remote?: string; upstream?: string; gitAvailability?: { fetch: boolean; pull: boolean; push: boolean }; ahead: number; behind: number; files: FileChange[]; filePaths: string[]; branches: Branch[]; commits: Commit[]; steps: Step[] }
 export interface FileDiff { path: string; before: string; after: string; binary: boolean; additions: number; deletions: number; comment?: string }
-export type FilePreview = { kind: 'text'; content: string } | { kind: 'image'; dataUrl: string } | { kind: 'binary' };
+export interface FileMetadata { path: string; type: 'file' | 'directory' | 'other'; size?: number; modifiedAt?: string }
+export type FilePreview = { kind: 'text'; content: string }
+  | { kind: 'image'; dataUrl: string; metadata: FileMetadata }
+  | { kind: 'binary'; metadata: FileMetadata }
+  | { kind: 'metadata'; metadata: FileMetadata; reason: 'not-file' | 'too-large' };
 export interface PullRequest { number: number; title: string; state: string; url: string; headRefName: string; headRefOid?: string; isCrossRepository?: boolean; baseRefName?: string; mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN'; author: string; isDraft: boolean }
 /**
  * The pull request state a conversation must already contain before it is reused to resolve conflicts.

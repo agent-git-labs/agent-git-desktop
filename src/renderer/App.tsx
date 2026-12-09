@@ -19,6 +19,7 @@ import { AiDraftButton } from './AiDraftButton';
 import './AiActions.css';
 import type { AiDraftKind, ExplanationThread, SidecarAutomatic, SidecarSettings } from '../shared/ai-types';
 import { ImagePreview } from './ImagePreview';
+import { FileMetadataPreview } from './FileMetadataPreview';
 import { useBaseStatus } from './useBaseStatus';
 import { ChatComposer, type PromptAction } from './ChatComposer';
 import { QueuedMessages } from './QueuedMessages';
@@ -1395,6 +1396,12 @@ export default function App() {
   const closeTour = () => { setTourIndex(null); setTourSelection(null); };
   const childrenForCommit = (step: Step) => unique(step.childStepIds ?? []).map(id => conversationSteps.find(child => child.id === id && child.id !== step.id && child.kind !== 'commit')).filter((child): child is Step => !!child);
   const conversation = collapseCompletedActivity(buildConversationTimeline(messages, notifications), running);
+  const fileMetadataPanel = repo && preview && preview.kind !== 'text' ? <FileMetadataPreview
+    metadata={preview.metadata}
+    description={preview.kind === 'image' ? t('ui.files.imageFailed') : preview.kind === 'binary' ? t('ui.files.noTextPreview') : preview.reason === 'too-large' ? t('ui.files.previewSizeLimit') : undefined}
+    revealLabel={modifierLabel === '⌘' ? navigation.revealInFinder : navigation.revealInFileManager}
+    onReveal={archived ? undefined : () => void api.revealFile(path, repo.path).catch(cause => setError(uiErrorMessage(cause)))}
+  /> : null;
 
   return <div className="app-shell" data-part="app" inert={windowFlushing}>
     <header className="titlebar" data-part="toolbar">
@@ -1460,8 +1467,9 @@ export default function App() {
           <div className="code-area" data-part="editor">{
             (fileLoading || !fileReady) && !(editorMode === 'diff' && diff?.path) ? <div className="editor-loading"><LoaderCircle size={18} className="spin" />{t('ui.files.loading')}</div>
             : fileError ? <div className="editor-empty"><FileCode2 size={28} /><h3>{t('ui.files.unavailable')}</h3><p>{fileError}</p></div>
-            : editorMode === 'edit' && preview?.kind === 'image' ? <ImagePreview key={fileKey + preview.dataUrl} path={path} dataUrl={preview.dataUrl} />
-            : (editorMode === 'edit' && preview?.kind === 'binary') || (editorMode === 'diff' && diff?.binary) ? <div className="editor-empty"><FileCode2 size={32} /><h3>{t('ui.files.binary')}</h3><p>{t(editorMode === 'diff' ? 'ui.files.noTextDiff' : 'ui.files.noTextPreview')}</p></div>
+            : editorMode === 'edit' && preview?.kind === 'image' ? <ImagePreview key={fileKey + preview.dataUrl} path={path} dataUrl={preview.dataUrl} fallback={fileMetadataPanel} />
+            : editorMode === 'edit' && fileMetadataPanel ? fileMetadataPanel
+            : editorMode === 'diff' && diff?.binary ? <div className="editor-empty"><FileCode2 size={32} /><h3>{t('ui.files.binary')}</h3><p>{t('ui.files.noTextDiff')}</p></div>
             : <CodeEditor path={editorMode === 'diff' && !fileReady && diff?.path ? diff.path : path} content={content} diff={diff} mode={editorMode} readOnly={archived || (!!busy || !!pendingFork) && !running} onChange={changeEditor} onQuickFix={addQuickFixPrompt} themeKey={theme.customCss + resolvedTheme} location={fileReady ? editorLocation : null} selection={fileReady ? tourSelection : null} commentDisabled={archived || !fileReady || snippets.length >= 20} diffLayout={diffLayout} stepIds={selected} onCommentSelection={snippet => openCodeComment(snippet)} />
           }</div>
           {editorMode === 'diff' && fileReady && !fileLoading && !fileError && selectedComment && <section ref={diffComment} className="diff-comment" data-part="diff-comment" data-path={path} tabIndex={-1} aria-label={t('ui.diff.modelComment')}>
