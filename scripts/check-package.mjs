@@ -12,6 +12,8 @@ const archive = join(application, 'Contents/Resources/app.asar');
 const packaged = JSON.parse(extractFile(archive, 'package.json').toString('utf8'));
 assert.equal(packaged.name, manifest.name, 'The application package name must match the source manifest.');
 assert.equal(packaged.version, manifest.version, 'The packaged version must match the source manifest.');
+assert.equal(packaged.license, 'MIT', 'The application manifest must declare the MIT license.');
+assert.ok(extractFile(archive, 'LICENSE').equals(await readFile('LICENSE')), 'The application must include the complete project license.');
 const version = execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', join(application, 'Contents/Info.plist')], { encoding: 'utf8' }).trim();
 assert.equal(version, manifest.version, 'The macOS application version must match the source manifest.');
 const iconName = execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIconFile', join(application, 'Contents/Info.plist')], { encoding: 'utf8' }).trim();
