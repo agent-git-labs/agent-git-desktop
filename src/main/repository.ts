@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { chmod, cp, lstat, mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { Actor, Branch, Commit, CommitSigningSettings, CodexThreadHistory, CodexThreadSummary, ConversationArchive, FileChange, FileDiff, FilePreview, PullRequest, Repository, Step, StepHistoryBoundary, StepUndoRequest } from '../shared/types';
+import type { Actor, Branch, Commit, CommitSigningSettings, CodexThreadHistory, CodexThreadSummary, ConversationArchive, FileChange, FileDiff, FileMetadata, FilePreview, PullRequest, Repository, Step, StepHistoryBoundary, StepUndoRequest } from '../shared/types';
 import { runCommand } from './process';
 import { isValidBranchName } from '../shared/branch-name';
 import { parseCommitMessageEnvelope } from '../shared/commit-message';
@@ -554,10 +554,24 @@ export class RepositoryService {
     catch { throw new Error(t('repo.invalidUtf8')); }
   }
 
+  private async archivedFileObject(path: string): Promise<string> {
+    if (!path || isAbsolute(path) || path.includes('\0') || path.split('/').some(part => part === '..' || part.toLowerCase() === '.git')) throw new Error(t('repo.invalidPath'));
+    return (await this.git(['rev-parse', '--verify', `${this.state.lastTree}:${path}`])).trim();
+  }
+
+  private async fileMetadata(path: string): Promise<FileMetadata> {
+    if (this.archived) {
+      const object = await this.archivedFileObject(path);
+      const type = (await this.git(['cat-file', '-t', object])).trim();
+      return { path, type: type === 'blob' ? 'file' : type === 'tree' ? 'directory' : 'other', ...(type === 'blob' ? { size: Number((await this.git(['cat-file', '-s', object])).trim()) } : {}) };
+    }
+    const full = await this.safePath(path), info = await stat(full);
+    return { path: full, type: info.isFile() ? 'file' : info.isDirectory() ? 'directory' : 'other', ...(info.isFile() ? { size: info.size } : {}), modifiedAt: info.mtime.toISOString() };
+  }
+
   private async fileBytes(path: string): Promise<Buffer> {
     if (this.archived) {
-      if (!path || isAbsolute(path) || path.includes('\0') || path.split('/').some(part => part === '..' || part.toLowerCase() === '.git')) throw new Error(t('repo.invalidPath'));
-      const object = (await this.git(['rev-parse', '--verify', `${this.state.lastTree}:${path}`])).trim();
+      const object = await this.archivedFileObject(path);
       if ((await this.git(['cat-file', '-t', object])).trim() !== 'blob') throw new Error(t('repo.regularFileRequired'));
       if (Number((await this.git(['cat-file', '-s', object])).trim()) > MAX_FILE_BYTES) throw new Error(t('repo.readSizeLimit'));
       return (await execFileAsync('git', ['cat-file', 'blob', object], { cwd: this.path, encoding: 'buffer', maxBuffer: MAX_FILE_BYTES, timeout: 30_000 })).stdout;
@@ -577,14 +591,15 @@ export class RepositoryService {
     return this.serial(async () => {
       if (this.archived) throw new Error(t('repo.archivedReadOnly'));
       if (typeof path !== 'string') throw new Error(t('repo.invalidPath'));
-      const full = await this.safePath(path);
-      if (!(await stat(full)).isFile()) throw new Error(t('repo.regularFileRequired'));
-      return full;
+      return this.safePath(path);
     });
   }
 
   readFilePreview(path: string): Promise<FilePreview> {
     return this.serial(async () => {
+      const metadata = await this.fileMetadata(path);
+      if (metadata.type !== 'file') return { kind: 'metadata', metadata, reason: 'not-file' };
+      if (metadata.size !== undefined && metadata.size > MAX_FILE_BYTES) return { kind: 'metadata', metadata, reason: 'too-large' };
       const data = await this.fileBytes(path);
       try { return { kind: 'text', content: this.decodeText(data) }; }
       catch { /* Non-text files may still support image previews. */ }
@@ -596,8 +611,8 @@ export class RepositoryService {
       else if (prefix.subarray(0, 4).toString('ascii') === 'RIFF' && prefix.subarray(8, 12).toString('ascii') === 'WEBP') mime = 'image/webp';
       else if (prefix[0] === 0x42 && prefix[1] === 0x4d) mime = 'image/bmp';
       else if (prefix.subarray(0, 4).equals(Buffer.from([0, 0, 1, 0]))) mime = 'image/x-icon';
-      if (mime) return { kind: 'image', dataUrl: `data:${mime};base64,${data.toString('base64')}` };
-      return { kind: 'binary' };
+      if (mime) return { kind: 'image', dataUrl: `data:${mime};base64,${data.toString('base64')}`, metadata };
+      return { kind: 'binary', metadata };
     });
   }
 

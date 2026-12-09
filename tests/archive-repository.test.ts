@@ -10,13 +10,14 @@ import { setLocale } from '../src/main/i18n';
 
 const exec = promisify(execFile);
 const git = async (cwd: string, ...args: string[]) => (await exec('git', args, { cwd })).stdout.trim();
-async function fixture(t: { after(fn: () => Promise<void>): void }) {
+async function fixture(t: { after(fn: () => Promise<void>): void }, prepare?: (root: string) => Promise<void>) {
   setLocale('en');
   const temp = await realpath(await mkdtemp(join(tmpdir(), 'agent-git-archive-')));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const root = join(temp, 'repo'), data = join(temp, 'data'); await mkdir(root);
   await git(root, 'init', '-b', 'main'); await git(root, 'config', 'user.name', 'Archive Test');
   await git(root, 'config', 'user.email', 'archive@example.invalid'); await git(root, 'config', 'commit.gpgsign', 'false');
+  await prepare?.(root);
   await writeFile(join(root, 'file.txt'), 'base\n'); await git(root, 'add', '.'); await git(root, 'commit', '-m', 'Initial commit');
   const service = new RepositoryService(data, 'main'); await service.open(root); await service.setConversation('original');
   const saved = await service.saveFile('file.txt', 'saved Step\n');
@@ -77,4 +78,21 @@ test('an external branch switch is not treated as recoverable Step invalidation'
   await git(root, 'switch', '-c', 'elsewhere');
   await assert.rejects(service.captureExternalChanges(), error => error instanceof Error && !(error instanceof StepHistoryChangedError));
   assert.equal(service.archived, undefined);
+});
+
+test('archived preview metadata comes from the saved tree instead of live files', async t => {
+  const { root, service } = await fixture(t, async root => {
+    await mkdir(join(root, 'folder'));
+    await writeFile(join(root, 'folder/binary.bin'), Buffer.from([0, 255, 1]));
+    await writeFile(join(root, 'large.bin'), Buffer.alloc(5 * 1024 * 1024 + 1));
+  });
+  const mismatch = await changed(service.captureExternalChanges());
+  await service.archiveHeadChange(mismatch.change);
+  await rm(join(root, 'folder'), { recursive: true });
+  await writeFile(join(root, 'large.bin'), 'Live text');
+  assert.deepEqual(await service.readFilePreview('folder'), { kind: 'metadata', metadata: { path: 'folder', type: 'directory' }, reason: 'not-file' });
+  assert.deepEqual(await service.readFilePreview('folder/binary.bin'), { kind: 'binary', metadata: { path: 'folder/binary.bin', type: 'file', size: 3 } });
+  assert.deepEqual(await service.readFilePreview('large.bin'), { kind: 'metadata', metadata: { path: 'large.bin', type: 'file', size: 5 * 1024 * 1024 + 1 }, reason: 'too-large' });
+  await assert.rejects(service.readFile('large.bin'), /5 MiB/);
+  await assert.rejects(service.filePathForReveal('large.bin'), /archived/);
 });
