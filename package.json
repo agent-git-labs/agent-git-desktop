@@ -1,6 +1,6 @@
 {
   "name": "agent-git-desktop",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "A local Git workspace for human and agent collaboration.",
   "license": "MIT",
@@ -25,6 +25,7 @@
     "smoke:mcp-approval": "node scripts/smoke-mcp-approval.mjs",
     "smoke:approvals": "node scripts/smoke-approvals.mjs",
     "smoke:files": "node --import tsx scripts/smoke-files.mjs",
+    "smoke:editor-diagnostics": "node scripts/smoke-editor-diagnostics.mjs",
     "smoke:chat": "node scripts/smoke-chat.mjs",
     "smoke:markdown": "node scripts/smoke-markdown.mjs",
     "smoke:ai": "node scripts/smoke-ai-explanations.mjs",
