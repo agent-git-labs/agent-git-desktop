@@ -107,9 +107,12 @@ kbd { font: .76rem var(--font-ui); color: var(--color-tertiary); }
 .code-area { flex: 1; min-height: 110px; position: relative; background: var(--color-editor); }.editor-loading { height: 100%; display: flex; align-items: center; justify-content: center; gap: 9px; font-size: 11px; color: var(--color-secondary); }
 .monaco-host { position: absolute; inset: 0; overflow: hidden; }
 .image-preview { position: absolute; inset: 0; display: flex; flex-direction: column; padding: 20px; gap: 12px; }
-.image-preview-canvas { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: auto; }
-.image-preview img { max-width: 100%; max-height: 100%; object-fit: contain; background-color: var(--color-surface); background-image: conic-gradient(var(--color-border-subtle) 25%, transparent 0 50%, var(--color-border-subtle) 0 75%, transparent 0); background-size: 16px 16px; }
-.image-preview-info { text-align: center; font-size: 11px; color: var(--color-secondary); }
+.image-preview-controls { display: flex; flex-shrink: 0; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; }
+.image-preview-scale { min-width: 54px; text-align: center; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--color-secondary); }
+.image-preview-controls [aria-pressed='true'] { color: var(--color-accent); background: var(--color-accent-soft); border-color: var(--color-accent); }
+.image-preview-canvas { flex: 1; min-height: 0; min-width: 0; display: flex; overflow: auto; overscroll-behavior: contain; }
+.image-preview img { display: block; flex: none; margin: auto; max-width: none; max-height: none; object-fit: contain; background-color: var(--color-surface); background-image: conic-gradient(var(--color-border-subtle) 25%, transparent 0 50%, var(--color-border-subtle) 0 75%, transparent 0); background-size: 16px 16px; }
+.image-preview-info { flex-shrink: 0; text-align: center; font-size: 11px; color: var(--color-secondary); }
 .file-metadata { position: absolute; inset: 0; overflow: auto; padding: 28px; color: var(--color-secondary); }
 .file-metadata-card { max-width: 560px; min-height: 100%; margin: 0 auto; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; }
 .file-metadata h3 { color: var(--color-text); font-size: 15px; margin: 12px 0 6px; }
